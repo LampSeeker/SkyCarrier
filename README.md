@@ -1,6 +1,26 @@
 # SkyCarrier
 
-폭 1.1km 공중항모를 직접 조종하는 언리얼 엔진 5.8 C++ 프로젝트다. 저장소 루트의 `Start-SkyCarrier.cmd`가 빌드하고 게임을 실행한다. 편집하려면 `SkyCarrier.uproject`를 연다.
+Unreal Engine 5.8 C++로 만든 프로젝트다. 4대 편대 비행 학습장과 공중항모 시뮬레이션을 같은 프로젝트에서 실행한다.
+
+[프로젝트 개요](../../README.md) · [편대 학습장](#4대-편대-비행-학습장) · [통신 단절과 복구](#통신-단절과-복구) · [훈련 및 비교](#결과-확인과-재학습) · [비행 모델](#비행-모델)
+
+## 처음 실행하기
+
+1. Windows에 Unreal Engine 5.8과 Visual Studio의 C++ 게임 개발 도구를 설치한다.
+2. [Cesium for Unreal](https://github.com/CesiumGS/cesium-unreal/releases)에서 UE 5.8용 플러그인을 받아 `unreal/SkyCarrier/Plugins/CesiumForUnreal/CesiumForUnreal.uplugin`이 존재하도록 압축을 푼다. 개발 환경의 버전은 2.32.0이다. 편대 학습장에서도 빌드에 플러그인이 필요하다.
+3. 저장소 루트에서 원하는 실행 명령 하나를 선택한다. 엔진을 다른 위치에 설치했다면 환경 변수 `UE_ROOT`를 해당 엔진 폴더로 설정한다.
+
+```powershell
+# 비전투 편대 학습장과 통신 복구 실험
+.\Start-SkyCarrier.cmd -FormationLab -FormationOutage
+
+# 기본 게임
+.\Start-SkyCarrier.cmd
+```
+
+[편대 비교 재생](Tests/policies/formation/replay.html)은 저장소를 내려받은 뒤 브라우저에서 로컬 파일로 열 수 있다. Unreal 설치나 토큰이 필요 없다. 편집할 때는 `SkyCarrier.uproject`를 연다.
+
+## 기본 게임 조작
 
 | 입력 | 동작 |
 |---|---|
@@ -16,6 +36,8 @@
 | T | 적 웨이브 |
 
 `Start-SkyCarrier.cmd -Wave=12`로 켜면 12웨이브부터 시작한다. 12웨이브부터 적이 최대 30대다.
+
+실행용 모델과 맵은 `Content`에 포함돼 있다. 재제작용 원본 자료인 저장소 루트의 `reference/`는 별도로 관리한다.
 
 기체 외형은 `reference/arsenal bird`의 3면도에서 치수를 옮긴 `Art/build_models.py`가 블렌더로 만든다. FBX 임포트와 머티리얼, 맵은 `Content/Python/build_assets.py`가 처리한다. 다시 실행하면 `Content/Materials`와 `Content/Maps/Sky`를 덮어쓴다. `Content/Models`도 마찬가지다.
 
@@ -78,6 +100,8 @@
 학습 정책은 단절 조건에서 2.14보다 적게 새야 규칙을 이긴 것이다. 난이도는 다른 시드로 여러 조건을 시험해 단절의 손해가 가장 큰 쪽으로 골랐다. 아직 학습 코드는 없고 게임에도 연결하지 않았다.
 
 ## 4대 편대 비행 학습장
+
+![같은 코스에서 새 정책과 기존 정책의 장애물 통과 장면](Tests/policies/formation/comparison.png)
 
 저장소 루트에서 `.\Start-SkyCarrier.cmd -FormationLab`으로 실행한다. 항모와 전투용 드론이 등장하지 않는 58초 코스다. 기본 시드는 900000이다. `-FormationSeed=900001`로 바꾸거나 `-FormationStress`를 붙여 초기 위치 편차, 속도 범위, 선회각과 장애물 크기를 늘릴 수 있다.
 
