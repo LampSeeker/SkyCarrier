@@ -5,6 +5,7 @@
 #include "Rocket.h"
 #include "Team.h"
 
+#include <array>
 #include <memory>
 
 /**
@@ -16,6 +17,7 @@ namespace flight
 {
 constexpr double LaunchTime = 1.5;  // until a drone is clear of the ship
 constexpr double EngineStart = 0.4;
+constexpr double Endurance = 240;   // s at full speed on one tank, longer the slower it flies
 constexpr int Formation = 80;       // places around the ship, eight to a wing
 
 struct Ship
@@ -56,6 +58,14 @@ struct Drone
 	Vec breakPoint; // from the ship
 	Order order;
 	double orderAge = 0;
+	// Its plan for the next two seconds, see Battle::foresee.
+	static constexpr int Ahead = 20; // steps of .1 s
+	std::array<Vec, Ahead + 1> path; // told to its own side
+	double planned = -1;             // when, by the battle's clock
+	Vec pull;                        // m/s2, how its flight bends right now, for everybody to see
+	double swerve = 0, around = 0, pace = 1; // rad off the way it wants to go, towards which side, share of the speed
+	double fuel = 1;     // share of a full tank, only the ship fills it up again
+	bool low = false;    // just enough left to get home
 
 	int wing() const { return hostile ? 0 : slot % Formation / 8; }
 	/** Two of every eight stay with the ship, to be there when a missile comes. */
@@ -166,6 +176,7 @@ public:
 	static const Net& learnedTeam();
 	static PilotPolicy learnedPilot();
 	void useLearnedStack();
+	void usePaceStack(); // JointStack taught to choose its speed as well
 	void useJointStack();
 	void useScratchStack();
 	void useRobustStack();
@@ -190,15 +201,20 @@ private:
 	void home(double seconds); // the missiles
 	void trigger(int id, Drone& d, const Body& b, const Vec& target, const Vec& targetVelocity, bool hull);
 	void hit(double seconds); // the gun rounds
-	void defend(double seconds, bool hostile);
+	void defend(double seconds);
 	Vec wanted(int id, Drone& d, const Body& b);
+	/**
+	 * Model predictive control: flies the next two seconds through the real flight model, first the way it wants to go,
+	 * then other manoeuvres if that comes too close to somebody, and keeps the cheapest.
+	 */
+	void foresee(int id, Drone& d, const Body& b, const Vec& desired, double hard);
 	double roll() { return std::uniform_real_distribution<>(-1, 1)(random); }
 
 	std::unique_ptr<World> world;
 	std::mt19937 random;
 	std::mt19937 defenseRandom; // apart, so that the defence chosen does not change the rest of the battle's luck
 	Tactics brains[2] = { Tactics(true), Tactics(false) }; // own drones, hostile ones
-	double now = 0, decideTimer = 0, gunTimer[2] = {};
+	double now = 0, decideTimer = 0, gunTimer = 0;
 	bool duel = false;
 	int lastId = 0;
 };

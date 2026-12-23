@@ -16,7 +16,6 @@ namespace flight
 {
 constexpr double DroneSpeed = 300;
 constexpr double GunRange = 700;
-constexpr double ChaseSpeed = 380, ChaseRange = 350;
 
 enum class Role
 {
@@ -41,6 +40,7 @@ struct Pilot
 	int wing = 0;
 	const std::set<int>* targets = nullptr; // contacts the commander prefers for its wing, an empty set keeps it with the ship
 	double reach = 1; // how much further out than usual it may go
+	double fuel = 1;  // share of a full tank
 };
 
 struct Contact
@@ -54,6 +54,7 @@ struct Order
 	Role role = Role::Form;
 	int target = -1;  // contact to track and shoot, if any
 	Vec point, pace;  // where to go and the speed to match there, pace is unused for a pursuit
+	double speed = 0; // m/s to do it at, 0 leaves that to the rules
 };
 
 class Tactics
@@ -66,6 +67,10 @@ public:
 	static constexpr double ThreatRange = 900;
 	static constexpr double ShareCost = 6000;   // m, how much further a pair flies to a contact nobody has yet
 	static constexpr double StrayCost = 6000;   // m, how much closer a contact outside its orders must be
+	static constexpr double Forward = 8000;     // m, the ship's own drones go this much further out, to meet attackers before they fire
+	static constexpr double FireLine = 8000;    // from the carrier, where attackers can fire their missiles at it
+	static constexpr double DangerTime = 30;    // s before one gets there that it starts to count
+	static constexpr double DangerCost = 6000;  // m, how much further a pair flies to one that is there
 	static constexpr int PairsPerContact = 2;   // further pairs stay with the carrier
 	static constexpr int FewContacts = 8;       // the ship's own drones finish off this many in greater numbers
 	static constexpr int PairsPerLast = 6;
@@ -105,6 +110,14 @@ struct Attitude
 	double roll = 0, pitch = 0; // rad/s
 };
 
+// Optional diagnostics sampled inside the flight integrator, before any camera transform.
+struct MotionAudit
+{
+	long long samples = 0, reversing = 0, flipped = 0, invalid = 0;
+	double minForward = 1e9, minGround = 1e9, maxStepDegrees = 0;
+	void sample(Vec previous, Vec current, Vec nose, Vec wind = {});
+};
+
 /** Feedback policy fitted on velocity tracking episodes. Defaults reproduce the original pilot. */
 struct PilotPolicy
 {
@@ -118,6 +131,7 @@ struct PilotPolicy
 		double mass = 1, drag = 1, thrust = 1;
 	};
 	const Conditions* conditions = nullptr;
+	MotionAudit* audit = nullptr;
 };
 
 /**

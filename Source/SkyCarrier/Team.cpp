@@ -125,41 +125,59 @@ void Team::direct(double now, const Vec& home, const std::vector<Pilot>& pilots,
 				place(q ? q->velocity - p.velocity : Vec{}, 300);
 				put(q && chased.count(q->id));
 				put(q && orders[q->id].target == main->id);
+				if (q)
+				{
+					const auto mate = memory.find(q->id);
+					s.beside[i * 2] = float((mate == memory.end() ? 0 : PaceSpeed[mate->second.pace]) / DroneSpeed);
+					s.beside[i * 2 + 1] = float(q->fuel);
+				}
 			}
 			put(needy != nullptr);
 			place(needy ? chased[needy->id]->at - p.at : Vec{}, 1500);
 
 			s.allowed = 1 << int(Move::Rules) | 1 << int(Move::Press) | 1 << int(Move::Flank) | (free ? 1 << int(Move::Free) : 0) | (needy ? 1 << int(Move::Support) : 0) | (threat != chased.end() ? 1 << int(Move::Evade) : 0);
+			s.view[Seen] = float(p.fuel);
+			s.allowed |= ((1 << Paces) - 1) << Moves;
 			Net::Pass pass;
 			net->run(s.view.data(), pass);
-			float most = -1e9f, sum = 0;
-			for (int i = 0; i < Moves; ++i)
+			// The likeliest of the outputs `from` to `to`, or while exploring any, as likely as the network makes it.
+			const auto choose = [&](int from, int to)
 			{
-				if (s.allowed >> i & 1 && pass.y[i] > most)
-				{
-					most = pass.y[i];
-					s.move = i;
-				}
-			}
-			if (explore)
-			{
-				for (int i = 0; i < Moves; ++i) { sum += s.allowed >> i & 1 ? std::exp(pass.y[i] - most) : 0; }
+				int best = from;
+				for (int i = from; i < to; ++i) { if (s.allowed >> i & 1 && pass.y[i] > pass.y[best]) { best = i; } } // the first is always allowed
+				if (!explore) { return best; }
+				const float most = pass.y[best];
+				float sum = 0;
+				for (int i = from; i < to; ++i) { sum += s.allowed >> i & 1 ? std::exp(pass.y[i] - most) : 0; }
 				float left = std::uniform_real_distribution<float>(0, sum)(random);
-				for (int i = 0; i < Moves; ++i)
+				for (int i = from; i < to; ++i)
 				{
 					if (!(s.allowed >> i & 1)) { continue; }
-					s.move = i;
+					best = i;
 					left -= std::exp(pass.y[i] - most);
 					if (left <= 0) { break; }
 				}
-				s.chance = pass.y[s.move] - most - std::log(sum);
-				log.push_back(s);
-			}
+				s.chance += pass.y[best] - most - std::log(sum);
+				return best;
+			};
+			s.move = choose(0, Moves);
+			if (net->out > Moves) { s.pace = choose(Moves, Moves + Paces) - Moves; }
+			if (explore) { log.push_back(s); }
 			if (histogram) { ++(*histogram)[s.move]; }
 			m.move = Move(s.move);
+			m.pace = s.pace;
 			m.until = now + Period;
 			m.saving = m.move == Move::Support ? needy->id : -1;
 			m.target = m.move == Move::Free ? free->id : m.move == Move::Support ? chased[needy->id]->id : m.move == Move::Evade ? threat->second->id : main->id;
+			if (watch)
+			{
+				Thought t{ p.id, s.move, m.target, {}, s.pace };
+				float all = 0, most = -1e9f;
+				for (int i = 0; i < Moves; ++i) { if (s.allowed >> i & 1) { most = std::max(most, pass.y[i]); } }
+				for (int i = 0; i < Moves; ++i) { all += t.odds[i] = s.allowed >> i & 1 ? std::exp(pass.y[i] - most) : 0; }
+				for (float& o : t.odds) { o /= all; }
+				thoughts.push_back(t);
+			}
 		}
 
 		const auto target = known.find(m.target);
@@ -203,6 +221,7 @@ void Team::direct(double now, const Vec& home, const std::vector<Pilot>& pilots,
 			order = { Role::Defend, t.id, p.at + unit(t.at - p.at) * 1000 + Vec{ 0, 0, -250 }, {} };
 			break;
 		}
+		order.speed = PaceSpeed[m.pace];
 	}
 }
 }

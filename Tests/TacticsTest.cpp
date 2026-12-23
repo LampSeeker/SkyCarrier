@@ -142,9 +142,15 @@ int main()
 		check("damaged one goes home", orders[1].role == Role::Retire, 1, 1);
 		orders = pair.decide(3, home, hurt, { far[0] });
 		check("the two left form a new pair", orders[0].target == orders[2].target && orders[0].role == Role::Spread, 1, 1);
-		orders = pair.decide(4, home, line(2, 19000, 240), { { 100, { 15900, 0, 5200 }, {} } });
+		orders = pair.decide(4, home, line(2, 27000, 240), { { 100, { 23900, 0, 5200 }, {} } });
 		check("too far out: both turn back", count(orders, Role::Regroup), 2, 2);
-		check("out of reach: ignored", count(Tactics(true).decide(0, home, line(2, 0, 240), { { 100, { 19000, 0, 5200 }, {} } }), Role::Form), 2, 2);
+		{
+			// The nearer one flies away, the other is about to fire at the ship.
+			const std::vector<Contact> two{ { 100, { 6000, 3000, 5200 }, { 240, 0, 0 } }, { 101, { 9000, -3000, 5200 }, { -240, 80, 0 } } };
+			check("who threatens the ship comes first", Tactics(true).decide(0, home, line(2, 0, 240), two)[0].target, 101, 101);
+			check("nobody but the ship's own drones cares", Tactics(false).decide(0, home, line(2, 0, 240), two)[0].target, 100, 100);
+		}
+		check("out of reach: ignored", count(Tactics(true).decide(0, home, line(2, 0, 240), { { 100, { 27000, 0, 5200 }, {} } }), Role::Form), 2, 2);
 	}
 
 	std::puts("drone flight");
@@ -157,7 +163,7 @@ int main()
 		};
 		const auto circle = [](const Vec& v) { return Vec{ -v.y, v.x, 0 } * (DroneSpeed / std::max(std::hypot(v.x, v.y), 1.)); };
 		check("level top speed m/s", length(fly({ 200, 0, 0 }, 60, [](const Vec&) { return Vec{ DroneSpeed, 0, 0 }; })), 290, 301);
-		check("on the afterburner m/s", length(fly({ 200, 0, 0 }, 60, [](const Vec&) { return Vec{ ChaseSpeed, 0, 0 }; })), 365, 385);
+		check("no faster when asked for more m/s", length(fly({ 200, 0, 0 }, 60, [](const Vec&) { return Vec{ 400, 0, 0 }; })), 280, 301);
 		check("speed after a 6 s hard turn m/s", length(fly({ 300, 0, 0 }, 6, circle)), 150, 260);
 		check("speed in an endless hard turn m/s", length(fly({ 300, 0, 0 }, 60, circle)), 100, 220);
 		check("dive beats level flight m/s", length(fly({ 250, 0, 0 }, 20, [](const Vec&) { return Vec{ 212, 0, -212 }; })), 301, 380);

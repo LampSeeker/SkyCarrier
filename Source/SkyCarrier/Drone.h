@@ -6,6 +6,8 @@
 #include "Drone.generated.h"
 
 class ACarrier;
+class UNiagaraComponent;
+class UNiagaraSystem;
 class UStaticMeshComponent;
 
 /** Shows one drone of the carrier's Battle, own or hostile. It decides nothing itself. */
@@ -32,19 +34,20 @@ private:
 	/** Null once it is shot down. */
 	const flight::Drone* State() const;
 	void SetFold(float NewFold);
-	void Glow(UStaticMeshComponent* Component, const FLinearColor& Color);
 
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Hull;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> WingL;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> WingR;
-	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Trail;
-	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Blast;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UNiagaraComponent> Trail;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UNiagaraComponent> TipL; // vapour off the wing tips in a hard turn
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UNiagaraComponent> TipR;
 	UPROPERTY() TObjectPtr<ACarrier> Carrier;
 	UPROPERTY() TObjectPtr<UMaterialInterface> HostileMaterial;
-	UPROPERTY() TObjectPtr<UMaterialInterface> GlowMaterial;
+	UPROPERTY() TObjectPtr<UNiagaraSystem> Blast;
 
 	int32 Id = -1;
 	int32 Wing = 0;
 	float Fold = 1; // 0 spread, 1 folded over the back
 	float DeadTime = 0;
+	FVector Velocity = FVector::ZeroVector; // the last known, for its wreck
 };

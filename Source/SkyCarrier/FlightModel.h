@@ -50,6 +50,9 @@ public:
 	/** Advances in fixed steps, so results do not depend on the frame rate. */
 	void advance(double seconds, const Command& command);
 
+	/** Everything beyond `y` metres from the middle breaks off on one side, -1 left or 1 right: its lift, drag, flaps, weight and engines are gone. */
+	void tearOff(int side, double y);
+
 	/**
 	 * Where to draw the ship: mesh origin and attitude, carried forward over the time not yet simulated.
 	 * Without that, frames that contain one step and frames that contain two make the motion judder.
@@ -78,6 +81,7 @@ public:
 	Vec rates; // body
 	Vec wind;
 	bool engineRunning[Engines] = { true, true, true, true, true, true, true, true };
+	bool computer = true; // the flight computer. Without it the flaps stay where they are
 	double alphaLimit; // the flight computer refuses to exceed this, raise it to allow a stall
 	double mass = 3.5e7;
 
@@ -87,12 +91,21 @@ private:
 		Vec at; // quarter chord, from the centre of gravity
 		Vec chordAxis, normal;
 		double chord, area, span; // span is the signed fraction of the half span
+		double projected;
+	};
+	struct Lump
+	{
+		Vec at; // ship axes, not from the centre of gravity
+		double mass, chord;
 	};
 
 	void step(const Command& command);
 	void control(const Command& command);
+	void setInertia();
 
 	std::vector<Panel> panels;
+	std::vector<Lump> lumps;
+	bool engineThere[Engines] = { true, true, true, true, true, true, true, true };
 	Vec gravityCentre, inertia;
 	double area = 0;
 	double power[Engines];

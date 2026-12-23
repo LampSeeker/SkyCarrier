@@ -3,6 +3,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Drone.h"
+#include "Effects.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -13,6 +14,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Missile.h"
+#include "Wreck.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -25,6 +27,11 @@ namespace
 		{ FVector(-7850, 33200, 4000), 2850 },
 		{ FVector(-8600, 48050, 6500), 2900 },
 	};
+	/** The flight model numbers its engines from the left tip to the right one. */
+	int32 EngineOf(int32 Prop) { return Prop / 2 % 2 ? 4 + Prop / 4 : 3 - Prop / 4; }
+	constexpr double Cuts[] = { 11500, 25800, 40500 }; // where the wing breaks, as in Art/build_wreck.py
+	/** The middle of the wing's chord, cm. */
+	FVector OnWing(double Y) { return FVector(1300 - FMath::Abs(Y) * 0.13, Y, Y * Y * 2.5e-6); }
 	// Corners of the two bays on one wing, printed by the same script.
 	const FVector Bays[2][4] = {
 		{ FVector(1350, 7625, -839), FVector(350, 15225, -186), FVector(-2000, 15675, 102), FVector(-950, 7925, -546) },
@@ -68,6 +75,19 @@ ACarrier::ACarrier()
 	Hull->SetStaticMesh(HullMesh.Object);
 	Hull->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
+	// The pieces it breaks into, left tip first, and a loose plate. Hidden while the ship is whole.
+	const auto AddPiece = [this](const FString& Name)
+	{
+		UStaticMeshComponent* Piece = CreateDefaultSubobject<UStaticMeshComponent>(*Name);
+		Piece->SetupAttachment(Hull);
+		Piece->SetStaticMesh(ConstructorHelpers::FObjectFinder<UStaticMesh>(*(TEXT("/Game/Models/") + Name)).Object);
+		Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Piece->SetVisibility(false);
+		return Piece;
+	};
+	for (int32 I = 0; I < 7; ++I) { Sections.Add(AddPiece(FString::Printf(TEXT("Wreck%d"), I))); }
+	Plate = AddPiece(TEXT("Plate"));
+
 	Docked = CreateDefaultSubobject<UInstancedStaticMeshComponent>("Docked");
 	Docked->SetupAttachment(Hull);
 	Docked->SetStaticMesh(DroneMesh.Object);
@@ -83,7 +103,13 @@ ACarrier::ACarrier()
 	Shield->SetVisibility(false);
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> BeamMesh(TEXT("/Engine/BasicShapes/Cylinder"));
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Glow(TEXT("/Game/Materials/M_Glow"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Glow(TEXT("/Game/Effects/M_Tracer"));
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> Blast(TEXT("/Game/Effects/NS_Blast"));
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> Hit(TEXT("/Game/Effects/NS_Hit"));
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> Burn(TEXT("/Game/Effects/NS_Burn"));
+	BlastEffect = Blast.Object;
+	HitEffect = Hit.Object;
+	BurnEffect = Burn.Object;
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Hostile(TEXT("/Game/Materials/MI_Hostile"));
 	HostileMaterial = Hostile.Object;
 	GunBeam = CreateDefaultSubobject<UStaticMeshComponent>("GunBeam");
@@ -151,15 +177,21 @@ void ACarrier::BeginPlay()
 		Docked->AddInstance(BaySlot(I));
 	}
 	Shield->CreateDynamicMaterialInstance(0);
-	GunBeam->CreateDynamicMaterialInstance(0)->SetVectorParameterValue("Color", Foe ? FLinearColor(12, 4, 2) : FLinearColor(3, 12, 6));
+	GunBeam->CreateDynamicMaterialInstance(0)->SetVectorParameterValue("Color", FLinearColor(30, 20, 9));
 	if (Foe)
 	{
-		// The same ship in the enemy's red.
-		for (int32 I = 0; I < Hull->GetNumMaterials(); ++I)
+		// The same ship in the enemy's livery: charcoal, with the wing edges and markings in red.
+		const TPair<const TCHAR*, FLinearColor> Livery[] = { { TEXT("Hull"), FLinearColor(0.05f, 0.052f, 0.058f) }, { TEXT("Beige"), FLinearColor(0.028f, 0.029f, 0.033f) },
+			{ TEXT("Edge"), FLinearColor(0.32f, 0.012f, 0.008f) }, { TEXT("Yellow"), FLinearColor(0.45f, 0.015f, 0.01f) }, { TEXT("Light"), FLinearColor(1, 0.05f, 0.02f) } };
+		for (const auto& [Slot, Paint] : Livery)
 		{
-			FLinearColor Paint;
-			UMaterialInstanceDynamic* Material = Hull->CreateDynamicMaterialInstance(I);
-			if (Material && Material->GetVectorParameterValue(FHashedMaterialParameterInfo("Color"), Paint)) { Material->SetVectorParameterValue("Color", Paint * FLinearColor(0.7f, 0.12f, 0.1f)); }
+			TArray<UStaticMeshComponent*> Painted = { Hull };
+			Painted.Append(Sections);
+			for (UStaticMeshComponent* Part : Painted)
+			{
+				const int32 Index = Part->GetMaterialIndex(Slot);
+				if (Index != INDEX_NONE) { Part->CreateDynamicMaterialInstance(Index)->SetVectorParameterValue("Color", Paint); }
+			}
 		}
 		Docked->SetMaterial(0, HostileMaterial);
 		return;
@@ -168,6 +200,7 @@ void ACarrier::BeginPlay()
 	if (FParse::Param(FCommandLine::Get(), TEXT("LearnedCommander"))) { Battle->commander.policy = flight::Commander::Learned; }
 	if (FParse::Param(FCommandLine::Get(), TEXT("RobustStack"))) { Battle->useRobustStack(); }
 	else if (FParse::Param(FCommandLine::Get(), TEXT("ScratchStack"))) { Battle->useScratchStack(); }
+	else if (FParse::Param(FCommandLine::Get(), TEXT("PaceStack"))) { Battle->usePaceStack(); }
 	else if (FParse::Param(FCommandLine::Get(), TEXT("JointStack"))) { Battle->useJointStack(); }
 	else if (FParse::Param(FCommandLine::Get(), TEXT("LearnedStack"))) { Battle->useLearnedStack(); }
 	if (FParse::Param(FCommandLine::Get(), TEXT("RulePilot"))) { Battle->pilot = {}; } // the stack's tactics without its motor network
@@ -178,8 +211,8 @@ void ACarrier::BeginPlay()
 		LaunchDrones();
 	}
 	else if (FParse::Param(FCommandLine::Get(), TEXT("Duel"))) { MeetRival(); }
-	Tracers[0]->CreateDynamicMaterialInstance(0)->SetVectorParameterValue("Color", FLinearColor(3, 10, 25));
-	Tracers[1]->CreateDynamicMaterialInstance(0)->SetVectorParameterValue("Color", FLinearColor(25, 5, 0.8f));
+	Tracers[0]->CreateDynamicMaterialInstance(0)->SetVectorParameterValue("Color", FLinearColor(9, 17, 34));
+	Tracers[1]->CreateDynamicMaterialInstance(0)->SetVectorParameterValue("Color", FLinearColor(38, 13, 3));
 	int32 First = 1;
 	FParse::Value(FCommandLine::Get(), TEXT("Wave="), First); // -Wave=12 starts at the twelfth
 	Wave = FMath::Clamp(First, 1, 1000) - 1;
@@ -206,7 +239,7 @@ void ACarrier::Sail(float DeltaSeconds)
 {
 	const bool bFights = Defense.Hull > 0 && !Foe->Outcome;
 	Steer = FVector2D(flight::Captain::steer(AsShip(), Foe->AsShip()), 0);
-	Throttle = flight::Captain::Throttle;
+	Throttle = float(flight::Captain::Throttle);
 	Pending = bFights ? Pending + Captain.launch(DeltaSeconds, Foe->Battle->count(true) + Pending, Stock - Pending) : 0;
 }
 
@@ -236,12 +269,12 @@ void ACarrier::Tick(float DeltaSeconds)
 
 	for (int32 I = 0; I < Props.Num(); ++I)
 	{
-		// The flight model numbers its engines from the left tip to the right one.
-		const int32 Engine = I / 2 % 2 ? 4 + I / 4 : 3 - I / 4;
+		const int32 Engine = EngineOf(I);
 		PropAngle[I] = FMath::Fmod(PropAngle[I] + DeltaSeconds * (20 + 330 * Flight->enginePower(Engine)), 360.f);
 		Props[I]->SetRelativeRotation(FRotator(0, 0, I % 2 ? PropAngle[I] : -PropAngle[I]));
 	}
 
+	ShowDamage(DeltaSeconds);
 	GunTime -= DeltaSeconds;
 	if (GunTime < 0)
 	{
@@ -269,9 +302,10 @@ void ACarrier::Fight(float DeltaSeconds)
 		{
 		case flight::Event::ShipHit:
 			Side->TakeHit(Event.damage);
+			if (Event.id < 0 && !Side->Defense.bShield) { Effects::Burst(this, HitEffect, Centimetres(Event.to), 1, Side->Velocity); } // a gun round. Missiles and drones bring their own
 			break;
 		case flight::Event::Defended:
-			Side->ShowGun(Centimetres(Event.to));
+			ShowGun(Centimetres(Event.to));
 			break;
 		case flight::Event::Fired:
 			ShowMissile(Event.id);
@@ -303,8 +337,8 @@ void ACarrier::ShowRounds()
 	TArray<FTransform> Streaks[2];
 	for (const flight::Round& Round : Battle->rounds)
 	{
-		// 25 m long and a metre thick, or nothing would be seen of it from here.
-		Streaks[Round.hostile].Emplace(FRotationMatrix::MakeFromZ(Centimetres(Round.velocity)).ToQuat(), Centimetres(Round.at), FVector(1, 1, 25));
+		// Long and thick beyond reason, or nothing would be seen of it from here.
+		Streaks[Round.hostile].Emplace(FRotationMatrix::MakeFromZ(Centimetres(Round.velocity)).ToQuat(), Centimetres(Round.at), FVector(1.1, 1.1, 32));
 	}
 	for (int32 I = 0; I < 2; ++I)
 	{
@@ -328,9 +362,129 @@ void ACarrier::ShowGun(const FVector& End)
 		}
 	}
 	GunBeam->SetWorldLocationAndRotation((Start + End) / 2, FRotationMatrix::MakeFromZ(End - Start).ToQuat());
-	GunBeam->SetWorldScale3D(FVector(2, 2, FVector::Dist(Start, End) / 100));
+	GunBeam->SetWorldScale3D(FVector(1.5, 1.5, FVector::Dist(Start, End) / 100));
 	GunBeam->SetVisibility(true);
 	GunTime = 0.12f;
+}
+
+int32 ACarrier::SectionAt(double Y)
+{
+	int32 Out = 0;
+	for (const double Cut : Cuts) { Out += FMath::Abs(Y) > Cut; }
+	return Y < 0 ? 3 - Out : 3 + Out;
+}
+
+void ACarrier::BreakOff(int32 Section)
+{
+	if (bTorn[Section]) { return; }
+	bTorn[Section] = true;
+	if (Hull->GetStaticMesh() && Hull->IsVisible())
+	{
+		// From now on the ship is the sum of its pieces.
+		Hull->SetVisibility(false);
+		for (UStaticMeshComponent* Piece : Sections) { Piece->SetVisibility(true); }
+	}
+	const FTransform Place = GetActorTransform();
+	const double Side = FMath::Sign(Section - 3.);
+	const FVector Out = Place.GetUnitAxis(EAxis::Y) * Side;
+	// The tips are carried up and over by the air, the heavy middle only drops its nose.
+	const flight::Vec& Rates = Flight->rates;
+	const FVector Spin = Place.TransformVectorNoScale(FVector(Rates.x, Rates.y, Rates.z)) + (Section == 3 ? Place.GetUnitAxis(EAxis::Y) * 0.09 : Place.GetUnitAxis(EAxis::X) * -Side * FMath::FRandRange(0.12, 0.3) + FMath::VRand() * 0.08);
+	AWreck* Wreck = AWreck::BreakOff(Sections[Section], Velocity * 0.95 + Out * 1500, Spin, 0.09f, BlastEffect);
+	const auto Hang = [Wreck](USceneComponent* What) { if (What) { What->AttachToComponent(Wreck->Body, FAttachmentTransformRules::KeepWorldTransform); } };
+	for (int32 I = 0; I < flight::FlightModel::Engines; ++I)
+	{
+		if ((I < 4 ? I : I - 1) == Section) { Hang(Fires[I]); }
+	}
+	for (UNiagaraComponent* Stump : Stumps)
+	{
+		if (Stump->GetAttachParent() == Hull && SectionAt(Stump->GetRelativeLocation().Y) == Section) { Hang(Stump); }
+	}
+	for (int32 I = 0; I < Docked->GetInstanceCount(); ++I)
+	{
+		// Shrunk to nothing, not removed: an instance's index is its place in the bays.
+		const FVector Bay = BaySlot(I).GetLocation();
+		if (SectionAt(Bay.Y) == Section) { Docked->UpdateInstanceTransform(I, FTransform(FQuat::Identity, Bay, FVector::ZeroVector), false, true); }
+	}
+	for (int32 I = 0; I < Props.Num(); ++I)
+	{
+		const int32 Engine = EngineOf(I);
+		if ((Engine < 4 ? Engine : Engine - 1) == Section) { Hang(Props[I]); }
+	}
+	if (Section == 3)
+	{
+		Core = Wreck; // the ship is where its middle is
+		Docked->SetVisibility(false);
+		Shield->SetVisibility(false);
+		return;
+	}
+	const double Cut = Cuts[FMath::Abs(Section - 3) - 1];
+	Flight->tearOff(int(Side), Cut / 100);
+	const FVector Edge = OnWing(Side * (Cut - 300)); // on the part that stays
+	for (const double Along : { -2500., 2500. })
+	{
+		Effects::Burst(this, BlastEffect, Place.TransformPosition(Edge + FVector(Along, 0, 0)), FMath::FRandRange(0.8f, 1.2f), Velocity * 0.9);
+	}
+	for (int32 I = 0; I < 14; ++I)
+	{
+		Plate->SetWorldTransform(FTransform(FMath::VRand().Rotation(), Place.TransformPosition(Edge + FVector(FMath::FRandRange(-6000., 6000.), 0, FMath::FRandRange(-800., 800.))), FVector(FMath::FRandRange(0.6, 2.2))));
+		AWreck::BreakOff(Plate, Velocity * 0.8 + FMath::VRand() * FMath::FRandRange(2000., 7000.), FMath::VRand() * FMath::FRandRange(2., 7.), 0.35f, nullptr);
+	}
+	UNiagaraComponent* Stump = UNiagaraFunctionLibrary::SpawnSystemAttached(BurnEffect, Hull, NAME_None, Edge, FRotator::ZeroRotator, EAttachLocation::KeepRelativeOffset, false);
+	if (Stump)
+	{
+		Stump->SetVariableFloat("User.Scale", 1.2f);
+		Stumps.Add(Stump);
+	}
+}
+
+void ACarrier::ShowDamage(float DeltaSeconds)
+{
+	// Smoke starts with the speed of what is burning, which need not be the ship any more.
+	const auto Drift = [this](UNiagaraComponent* Fire)
+	{
+		const USceneComponent* On = Fire->GetAttachParent();
+		if (!On) { Fire->Deactivate(); return; } // the wreck it hung on is down
+		const AWreck* Wreck = Cast<AWreck>(On->GetOwner());
+		Fire->SetVariableVec3("User.Drift", Wreck ? Wreck->Velocity : Velocity);
+	};
+	const auto Engine = [](int32 I) { return Engines[I < 4 ? 3 - I : I - 4].Rotor * FVector(1, I < 4 ? -1 : 1, 1) + FVector(1500, 0, 0); }; // numbered like the flight model's
+	for (int32 I = 0; I < flight::FlightModel::Engines; ++I)
+	{
+		if (!Flight->engineRunning[I] && !Fires[I])
+		{
+			Effects::Burst(this, BlastEffect, GetActorTransform().TransformPosition(Engine(I)), 0.8f, Velocity * 0.9);
+			Fires[I] = UNiagaraFunctionLibrary::SpawnSystemAttached(BurnEffect, Hull, NAME_None, Engine(I), FRotator::ZeroRotator, EAttachLocation::KeepRelativeOffset, false);
+			for (int32 P = 0; P < Props.Num(); ++P)
+			{
+				if (EngineOf(P) != I) { continue; }
+				// Still turning, thrown back and off to one side.
+				const FVector Axis = Props[P]->GetForwardVector();
+				AWreck::BreakOff(Props[P], Velocity * 0.85 + Axis * -2500 + FMath::VRand() * 1800 + FVector(0, 0, P % 2 ? 2200 : 900), Axis * (P % 2 ? 5 : -5) + FMath::VRand() * 0.7, 0.1f, nullptr);
+			}
+		}
+		if (Fires[I]) { Drift(Fires[I]); }
+	}
+	for (UNiagaraComponent* Stump : Stumps) { Drift(Stump); }
+	if (Defense.Hull < 50) { BreakOff(6); }
+	if (Defense.Hull < 30) { BreakOff(0); }
+	if (Defense.Hull > 0) { return; }
+	Pending = 0;
+	LostTime += DeltaSeconds;
+	NextBlast -= DeltaSeconds;
+	// One wing goes, then the other, both from the tip inwards. What is left noses over and breaks last.
+	const TPair<float, int32> Order[] = { { 0.7f, 5 }, { 1.8f, 4 }, { 3.4f, 1 }, { 4.4f, 2 }, { 8.f, 3 } };
+	for (const auto& [When, Section] : Order)
+	{
+		if (LostTime > When) { BreakOff(Section); }
+	}
+	if (NextBlast < 0 && !bTorn[3])
+	{
+		const double Y = FMath::FRandRange(-40000., 40000.);
+		if (bTorn[SectionAt(Y)]) { return; } // nothing there to blow up, another place next frame
+		Effects::Burst(this, BlastEffect, GetActorTransform().TransformPosition(OnWing(Y) + FVector(FMath::FRandRange(-2500., 2500.), 0, 600)), FMath::FRandRange(0.6f, 1.3f), Velocity * 0.9);
+		NextBlast = FMath::FRandRange(0.35f, 0.9f);
+	}
 }
 
 void ACarrier::OrderWings(flight::Mission Mission)
@@ -422,6 +576,11 @@ void ACarrier::ReadInput(float DeltaSeconds)
 
 void ACarrier::Fly(float DeltaSeconds)
 {
+	if (bTorn[3])
+	{
+		if (IsValid(Core)) { SetActorLocation(Core->GetActorLocation()); Velocity = Core->Velocity; }
+		return;
+	}
 	const double Altitude = GetActorLocation().Z / 100;
 	if (Altitude < 40)
 	{
@@ -436,10 +595,11 @@ void ACarrier::Fly(float DeltaSeconds)
 	{
 		Flight->engineRunning[LossOrder[I]] = !bLost && Defense.Hull > 88 - 12 * I;
 	}
+	Flight->computer = !bLost; // nobody flies a lost ship
 	flight::Command Command;
 	Command.bank = FMath::DegreesToRadians(Steer.X * 28);
 	// Level off above Bukhansan's 836 m and below the ceiling.
-	Command.climb = FMath::DegreesToRadians(bLost ? -4 : FMath::Clamp(Steer.Y * 7., FMath::Clamp((1200 - Altitude) / 40, -7., 7.), FMath::Clamp((10500 - Altitude) / 80, -7., 7.)));
+	Command.climb = FMath::DegreesToRadians(FMath::Clamp(Steer.Y * 7., FMath::Clamp((1200 - Altitude) / 40, -7., 7.), FMath::Clamp((10500 - Altitude) / 80, -7., 7.)));
 	Command.throttle = Throttle;
 	Flight->advance(DeltaSeconds, Command);
 
@@ -487,14 +647,14 @@ void ACarrier::StartWave()
 		return;
 	}
 	++Wave;
-	// Far enough to be detected, launch and form up before the pairs go out at Tactics::CommitRange.
+	// Far enough to be detected, launch and form up before the pairs go out, which is Tactics::Forward further than the plans were drawn for.
 	const FRotator Heading(0, GetActorRotation().Yaw, 0);
 	std::mt19937 Random(FMath::Rand());
 	const flight::Plan Plan = Wave < 3 ? flight::Plan::Mass : flight::Plan(Random() % flight::Plans); // the first two keep it simple
 	int32 Slot = 0;
 	for (const flight::Raider& Raider : flight::raid(Plan, FMath::Min(6 + Wave * 2, 30), Random))
 	{
-		const FVector Offset = Heading.RotateVector(Centimetres(Raider.at));
+		const FVector Drawn = Heading.RotateVector(Centimetres(Raider.at)), Offset = Drawn + Drawn.GetSafeNormal2D() * (flight::Tactics::Forward * 100);
 		const FVector From = GetActorLocation() + Offset;
 		if (ADrone* Drone = GetWorld()->SpawnActor<ADrone>(From, (-Offset).Rotation()))
 		{
@@ -518,7 +678,7 @@ void ACarrier::StartSalvo()
 void ACarrier::TakeHit(float Damage)
 {
 	if ((Foe ? Foe->Outcome : Outcome) != 0) { return; } // the duel is decided
-	if (Defense.Hit(Damage))
+	if (Defense.Hit(Foe || Rival ? Damage / float(flight::Captain::Armour) : Damage))
 	{
 		Flash = 1;
 	}

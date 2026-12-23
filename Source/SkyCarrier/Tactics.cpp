@@ -18,6 +18,7 @@ double facing(const Vec& at, const Vec& velocity, const Vec& point) { return dot
 
 std::map<int, Order> Tactics::decide(double now, const Vec& home, const std::vector<Pilot>& pilots, const std::vector<Contact>& contacts)
 {
+	const double farther = bBased ? Forward : 0;
 	std::map<int, Order> orders;
 	std::map<int, const Pilot*> byId;
 	std::map<int, const Contact*> known;
@@ -82,11 +83,19 @@ std::map<int, Order> Tactics::decide(double now, const Vec& home, const std::vec
 		Pair pair{ &p, partner >= 0 ? byId[partner] : nullptr, p.at };
 		if (pair.b) { pair.at = (p.at + pair.b->at) * .5; }
 		Memory& m = memory[p.id];
-		m.regrouping = bBased && length(pair.at - home) > (m.regrouping ? .6 : 1) * LeashRange * p.reach;
+		m.regrouping = bBased && length(pair.at - home) > (m.regrouping ? .6 : 1) * (LeashRange + farther) * p.reach;
 		pairs.push_back(pair);
 	}
 
-	// Share out the targets: closest first, but a fresh target beats doubling up, and nobody switches for a small gain.
+	// How soon it can fire at the ship, going by its course: 1 for at once, 0 for not in sight of doing so. The radar can not tell attackers from escorts.
+	const auto danger = [&](const Contact& c)
+	{
+		const double range = length(c.at - home), closing = dot(c.velocity, unit(home - c.at));
+		if (closing < .7 * length(c.velocity) || closing < 1) { return 0.; }
+		return std::clamp(1 - std::max(0., range - FireLine) / closing / DangerTime, 0., 1.);
+	};
+
+	// Share out the targets: closest first, those about to fire at the ship before others, but a fresh target beats doubling up, and nobody switches for a small gain.
 	std::map<int, int> taken;
 	for (;;)
 	{
@@ -98,8 +107,8 @@ std::map<int, Order> Tactics::decide(double now, const Vec& home, const std::vec
 			if (pair.target || memory[pair.a->id].regrouping) { continue; }
 			for (const Contact& c : contacts)
 			{
-				if (taken[c.id] >= (bBased && int(contacts.size()) <= FewContacts ? PairsPerLast : PairsPerContact) || length(c.at - home) > CommitRange * pair.a->reach || (pair.a->targets && pair.a->targets->empty())) { continue; }
-				const double cost = length(c.at - pair.at) + ShareCost * taken[c.id] - (memory[pair.a->id].target == c.id ? 800 : 0) + (pair.a->targets && !pair.a->targets->count(c.id) ? StrayCost : 0);
+				if (taken[c.id] >= (bBased && int(contacts.size()) <= FewContacts ? PairsPerLast : PairsPerContact) || length(c.at - home) > (CommitRange + farther) * pair.a->reach || (pair.a->targets && pair.a->targets->empty())) { continue; }
+				const double cost = length(c.at - pair.at) + ShareCost * taken[c.id] - (memory[pair.a->id].target == c.id ? 800 : 0) + (pair.a->targets && !pair.a->targets->count(c.id) ? StrayCost : 0) - (bBased ? DangerCost * danger(c) : 0);
 				if (cost < bestCost)
 				{
 					bestCost = cost;
@@ -238,9 +247,7 @@ Vec steer(const Order& order, const Vec& at, double age)
 		return order.pace + unit(point - at) * std::min(gap * .5, std::sqrt(30 * gap));
 	}
 	const double lead = order.role == Role::Engage ? std::min(length(point - at) / DroneSpeed, 2.) : 0;
-	// Runs down whoever is out of gun range on the afterburner, or a target as fast as itself is never caught.
-	const bool chase = order.role == Role::Engage && length(point - at) > ChaseRange;
-	return unit(point + order.pace * lead - at) * (chase ? ChaseSpeed : DroneSpeed);
+	return unit(point + order.pace * lead - at) * DroneSpeed;
 }
 
 double effort(Role role)
@@ -255,6 +262,20 @@ double effort(Role role)
 	}
 }
 
+void MotionAudit::sample(Vec previous, Vec current, Vec nose, Vec wind)
+{
+	++samples;
+	const auto air = current-wind;
+	const double forward = dot(air,nose), ground = dot(current,nose);
+	const double angle = std::atan2(length(cross(previous,air)),dot(previous,air))*57.29577951308232;
+	if (!std::isfinite(forward+ground+angle) || std::abs(dot(nose,nose)-1) > .001) { ++invalid; return; }
+	minForward = std::min(minForward,forward);
+	minGround = std::min(minGround,ground);
+	maxStepDegrees = std::max(maxStepDegrees,angle);
+	reversing += forward < 0;
+	flipped += angle > 90;
+}
+
 Vec flyDrone(Vec& velocity, Attitude& a, const Vec& desired, double seconds, bool powered, double effort, const PilotPolicy& policy, ControlTrace* trace)
 {
 	// All tuned for play, not taken from a real aircraft.
@@ -263,7 +284,7 @@ Vec flyDrone(Vec& velocity, Attitude& a, const Vec& desired, double seconds, boo
 	constexpr double HeavySpeed = 300;   // the controls stiffen above
 	constexpr double StallAngle = .38;   // rad, 22 degrees
 	constexpr double Thrust = 15, Brake = 15, Drag = Thrust / (DroneSpeed * DroneSpeed);
-	constexpr double Afterburner = 24;   // thrust when asked for more than DroneSpeed, good for 380 m/s
+	constexpr double ThrottleScale = 24; // of the networks' throttle, they were trained with it
 	constexpr double TurnDrag = 230;     // 12 m/s2 lost at MaxLoad and full speed
 	constexpr double RollRate = 3.5, PitchRate = 1.2; // rad/s
 	constexpr double RollLag = .12, PitchLag = .12;   // s, the weight of the aircraft
@@ -278,6 +299,7 @@ Vec flyDrone(Vec& velocity, Attitude& a, const Vec& desired, double seconds, boo
 	{
 		const auto* env = policy.conditions;
 		if (env) { velocity = velocity - env->wind; }
+		const Vec previousAir = velocity;
 		const double speed = std::max(length(velocity), 1.);
 		const Vec path = velocity * (1 / speed);
 		a.wing = unit(a.wing - a.nose * dot(a.wing, a.nose));
@@ -287,6 +309,7 @@ Vec flyDrone(Vec& velocity, Attitude& a, const Vec& desired, double seconds, boo
 			lift = {};
 			velocity = velocity - up * dt;
 			if (env) { velocity = velocity + env->wind; }
+			if (policy.audit) { policy.audit->sample(previousAir,velocity,a.nose,env ? env->wind : Vec{}); }
 			continue;
 		}
 		const double ahead = dot(velocity, a.nose), across = dot(velocity, side);
@@ -325,7 +348,7 @@ Vec flyDrone(Vec& velocity, Attitude& a, const Vec& desired, double seconds, boo
 			const NeuralPilot::View view{
 				float(bank), float(a.roll / RollRate), float((angle - alpha) / StallAngle),
 				float(bend), float(a.pitch / PitchRate), float(std::clamp((asked - speed) / 10, -1., 1.)),
-				float((dot(up, path) + drag) / Afterburner), float(asked > DroneSpeed - 1),
+				float((dot(up, path) + drag) / ThrottleScale), float(asked > DroneSpeed - 1),
 				float(asked > DroneSpeed + 1), float(speed / DroneSpeed - 1), float(alpha), float(effort)
 			};
 			NeuralPilot::Layer hidden;
@@ -333,14 +356,14 @@ Vec flyDrone(Vec& velocity, Attitude& a, const Vec& desired, double seconds, boo
 			if (trace) { action = trace->sample(view, action); }
 			roll = RollRate * action[0];
 			pitch = PitchRate * action[1];
-			push = std::clamp(Afterburner * action[2], -Brake, asked > DroneSpeed + 1 ? Afterburner : Thrust);
+			push = std::clamp(ThrottleScale * action[2], -Brake, Thrust);
 		}
 		else
 		{
 			roll = bank * policy.rollGain - a.roll * policy.rollDamping;
 			pitch = bend + (angle - alpha) * policy.pitchGain - (a.pitch - bend) * policy.pitchDamping;
 			const double need = (asked - speed) * policy.speedGain + dot(up, path) + drag;
-			push = asked > DroneSpeed + 1 ? Afterburner : asked > DroneSpeed - 1 ? Thrust : std::clamp(need, -Brake, Thrust);
+			push = asked > DroneSpeed - 1 ? Thrust : std::clamp(need, -Brake, Thrust);
 		}
 		roll = std::clamp(roll, -RollRate * control * effort, RollRate * control * effort);
 		pitch = std::clamp(pitch, -PitchRate, PitchRate) * std::min(1., .3 + control);
@@ -349,20 +372,31 @@ Vec flyDrone(Vec& velocity, Attitude& a, const Vec& desired, double seconds, boo
 		a.roll += dr;
 		a.pitch += dp;
 
+		// Powered fixed-wing flight: release the brake and request recovery power
+		// below the 1 g corner of this lift model. Still integrate forces normally.
+		const double levelSpeed = CornerSpeed * std::sqrt(FlightModel::Gravity / MaxLoad);
+		const double recovery = std::clamp((levelSpeed - speed) / 20., 0., 1.);
+		push += recovery * std::max(0., Thrust - push);
+		// Negative throttle requests an axial speed brake, never reverse thrust.
+		// Scale braking with forward dynamic pressure below the same 1 g reference.
+		const double brakeFlow = std::clamp(ahead / levelSpeed, 0., 1.);
+		const double airBrake = std::max(0., -push) * brakeFlow * brakeFlow;
+		push = std::max(0., push);
 		// Sideslip dies out: the body pushes back and the fins swing the nose into the wind.
 		const double slip = std::atan2(across, std::max(ahead, 1.));
 		if (env)
 		{
-			const Vec force = a.nose * (push * env->thrust) - path * (drag * env->drag) + lift - side * std::clamp(across * .8, -15., 15.);
+			const Vec force = a.nose * (push * env->thrust - airBrake * env->drag) - path * (drag * env->drag) + lift - side * std::clamp(across * .8, -15., 15.);
 			velocity = velocity + (force * (1 / env->mass) - up) * dt + env->wind;
 		}
-		else { velocity = velocity + (a.nose * push - path * drag + lift - side * std::clamp(across * .8, -15., 15.) - up) * dt; }
+		else { velocity = velocity + (a.nose * (push-airBrake) - path * drag + lift - side * std::clamp(across * .8, -15., 15.) - up) * dt; }
 
 		if (trace) { trace->reward(length(velocity - desired), std::abs(dr) + std::abs(dp)); }
 		const Vec nose = a.nose * std::cos(a.pitch * dt) + a.wing * std::sin(a.pitch * dt);
 		a.wing = a.wing * std::cos(a.pitch * dt) - a.nose * std::sin(a.pitch * dt);
 		a.nose = unit(nose + side * (std::clamp(slip * 2.5, -.6, .6) * dt));
 		a.wing = a.wing * std::cos(a.roll * dt) + cross(a.nose, a.wing) * std::sin(a.roll * dt);
+		if (policy.audit) { policy.audit->sample(previousAir,velocity,a.nose,env ? env->wind : Vec{}); }
 	}
 	return lift;
 }

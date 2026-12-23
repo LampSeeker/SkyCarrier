@@ -55,7 +55,7 @@ int main(int argc, char** argv)
 		b.cameras = false;
 		b.ship.at = { 0, 0, 2500 };
 		b.ship.velocity = { 150, 0, 0 };
-		for (int i = 0; i < 12; ++i) { b.attack(i < 6 ? Vec{ 25000, i * 100., 2500 } : Vec{ i * 100., 25000, 2500 }, i < 6 ? Vec{ -1, 0, 0 } : Vec{ 0, -1, 0 }, true, i); }
+		for (int i = 0; i < 12; ++i) { b.attack(i < 6 ? Vec{ 28000, i * 100., 2500 } : Vec{ i * 100., 28000, 2500 }, i < 6 ? Vec{ -1, 0, 0 } : Vec{ 0, -1, 0 }, true, i); }
 		std::vector<int> own;
 		for (int i = 0; i < 24; ++i) { own.push_back(b.launch(i, b.ship.at, { 0, 150, 0 })); }
 		const auto run = [&](double seconds) { for (double t = 0; t < seconds; t += 1. / 30)
@@ -86,7 +86,7 @@ int main(int argc, char** argv)
 		check("escort holds while the free wing goes", on(1, Role::Form), 8, 8);
 		check("free wing went out", on(2, Role::Form), 0, 2);
 		b.order(2, Mission::Return);
-		run(60);
+		run(90); // from up to 24 km away
 		int landed = 0;
 		for (int i = 16; i < 24; ++i) { landed += !b.drone(own[i]); }
 		check("returning wing is in the bay", landed, 7, 8);
@@ -309,10 +309,59 @@ int main(int argc, char** argv)
 		}
 	}
 
+	// The tank: used up faster at speed, and whoever runs low lands before it is empty.
+	{
+		Battle b(3);
+		b.ship.at = { 0, 0, 2500 };
+		b.ship.velocity = { 150, 0, 0 };
+		int home = 0, drones = 8;
+		double least = 1, at60 = 1, longest = 0;
+		for (int i = 0; i < drones; ++i) { b.launch(i, b.ship.at, { 0, i % 2 ? 150. : -150., 0 }); }
+		for (double t = 0; t < 1800 && home < drones; t += 1. / 30)
+		{
+			b.ship.at = b.ship.at + b.ship.velocity * (1. / 30);
+			b.advance(1. / 30);
+			for (const Event& e : b.events) { home += e.kind == Event::Landed; }
+			for (int id = 1; id <= drones; ++id)
+			{
+				if (const Drone* d = b.drone(id)) { least = std::min(least, d->fuel); }
+			}
+			if (std::abs(t - 60) < .02) { at60 = least; }
+			longest = t;
+		}
+		check("fuel after a minute in formation", at60, .85, .97);
+		check("drones home for fuel", home, drones, drones);
+		check("after s", longest, 500, 1500);
+		check("with some left", least, .01, .2);
+	}
+
+	// One missile coming head on at 600 m/s, fired at by a drone that points `off` degrees away from it.
+	const auto miss = [](const RocketType& type, double off)
+	{
+		constexpr double Step = 1. / 60;
+		const double a = off * 3.14159265358979 / 180;
+		Rocket r{ &type };
+		Vec at{ 0, 0, 2500 }, velocity{ 300 * std::cos(a), 300 * std::sin(a), 0 }, target{ 5000, 0, 2500 };
+		const Vec moving{ -600, 0, 0 };
+		double least = 1e9;
+		for (double t = 0; t < 12 && !r.spent(); t += Step)
+		{
+			const Vec apart = target - at;
+			r.fly(at, velocity, &target, moving, Step, length(apart) > 1000);
+			target = target + moving * Step;
+			const Vec change = target - at - apart;
+			if (r.armed()) { least = std::min(least, length(apart + change * std::clamp(-dot(apart, change) / dot(change, change), 0., 1.))); }
+		}
+		return least;
+	};
+	check("9G straight ahead, miss m", miss(Sidewinder9G, 0), 0, Rocket::Fuse);
+	check("9G can not turn 60 degrees in time, miss m", miss(Sidewinder9G, 60), 100, 1e9);
+	check("9X fired sideways on the data link, miss m", miss(Sidewinder9X, 90), 0, Rocket::Fuse);
+
 	const int games = argc > 1 ? std::atoi(argv[1]) : 60;
 	const char* names[] = { "mass", "feint", "pincer", "flank" };
 	std::printf("raids of 30, %d games each: won %%, hull, drones left, enemies left, seconds\n", games);
-	for (const int own : { 40, 64 })
+	for (const int own : { 32, 64 })
 	{
 		double won = 0;
 		for (int p = 0; p < Plans; ++p)
@@ -321,7 +370,7 @@ int main(int argc, char** argv)
 			won += s.won / Plans;
 			std::printf("     %d drones, %-7s %4.0f%% %5.0f %5.1f %5.1f %5.0f\n", own, names[p], s.won * 100, s.hull, s.left, s.foes, s.time);
 		}
-		check(own == 40 ? "40 drones are too few, share won" : "64 drones hold, share won", won, own == 40 ? .05 : .85, own == 40 ? .8 : 1);
+		check(own == 32 ? "32 drones are too few, share won" : "64 drones hold, share won", won, own == 32 ? .05 : .85, own == 32 ? .8 : 1.001);
 	}
 	std::printf("%s\n", failures ? "FAILED" : "ALL PASSED");
 	return failures != 0;

@@ -23,6 +23,8 @@ constexpr int HitsPerHealth = 2;
 constexpr double RoundDamage = .12;   // to the hull
 constexpr double BlindError = 15;     // m/s, how wrong a drone is about its target's velocity without cameras, about what the trackers achieve
 constexpr double Joining = 15;        // m/s2, closing speed that can still be braked away
+constexpr double Elbow = 50;          // m, room a drone wants around it. It is drawn 28 m wide, places in the formation are 100 m apart
+constexpr double Lookout = 1200;     // m, two drones head on cover that in the two seconds they plan ahead
 constexpr double HardDeck = 1000;     // the hills around Seoul reach 800
 constexpr double HullRange = 480;     // hostile guns against the ship
 constexpr double ShipFuse = 30; // around a spot on the hull
@@ -35,6 +37,7 @@ constexpr double LaunchNear = 6000, LaunchFar = 8000;
 constexpr double InterceptorChance = .67; // one in three fails, so that time for a second shot is worth having
 constexpr double InterceptorPeriod = 1;   // s, between two shots of a drone
 constexpr double SmallSeekerRange = 1000; // sees a missile itself from here, before that it follows the radar
+constexpr double ShotCone = 1.6;           // rad, how far off the way to the meeting point a shot may start. The nozzle turns it there
 constexpr double AimRate = .4;            // rad/s, how fast a drone comes round to aim, on the low side
 
 Vec unit(const Vec& v)
@@ -172,15 +175,17 @@ namespace
 struct StackSnapshot
 {
 	Commander::Policy command;
-	Net actor{ Team::Seen, Moves };
+	Net actor;
 	NeuralPilot motor;
 
 	template<size_t N>
 	explicit StackSnapshot(const double (&data)[N])
 	{
 		constexpr int h = Net::Hidden;
-		constexpr int teamSize = (Team::Seen + 1) * h + (h + 1) * (h + Moves);
-		static_assert(N == std::tuple_size_v<Commander::Policy> + teamSize + std::tuple_size_v<NeuralPilot::Weights>);
+		constexpr size_t rest = std::tuple_size_v<Commander::Policy> + std::tuple_size_v<NeuralPilot::Weights>;
+		constexpr size_t plain = (Team::Seen + 1) * h + (h + 1) * (h + Moves), paced = (Team::Full + 1) * h + (h + 1) * (h + Moves + Paces);
+		static_assert(N == rest + plain || N == rest + paced);
+		actor = N == rest + paced ? Net(Team::Full, Moves + Paces) : Net(Team::Seen, Moves);
 		size_t i = 0;
 		for (double& v : command) { v = data[i++]; }
 		for (float& v : actor.weights) { v = float(data[i++]); }
@@ -202,6 +207,15 @@ void Battle::useJointStack()
 {
 	static constexpr double data[] = {
 #include "../../Tests/policies/joint-2026-12-23.txt"
+	};
+	static const StackSnapshot selected(data);
+	selected.apply(*this, learnedPilot());
+}
+
+void Battle::usePaceStack()
+{
+	static constexpr double data[] = {
+#include "../../Tests/policies/pace-2026-12-23.txt"
 	};
 	static const StackSnapshot selected(data);
 	selected.apply(*this, learnedPilot());
@@ -236,7 +250,7 @@ bool Battle::raiding(const Drone& d) const { return d.hostile ? d.striker || !du
 
 bool Battle::returning(const Drone& d) const
 {
-	return based(d) && (d.order.role == Role::Retire || (raiding(d) && d.health <= 1) || (!d.hostile && commander.mission(d.wing()) == Mission::Return));
+	return based(d) && (d.low || d.order.role == Role::Retire || (raiding(d) && d.health <= 1) || (!d.hostile && commander.mission(d.wing()) == Mission::Return));
 }
 
 int Battle::launch(int slot, const Vec& from, const Vec& bay, bool hostile, bool striker)
@@ -246,13 +260,10 @@ int Battle::launch(int slot, const Vec& from, const Vec& bay, bool hostile, bool
 	d.striker = striker;
 	d.slot = slot;
 	d.spot = bay;
-	if (duel)
-	{
-		d.missiles = hostile && !striker ? 1 : 2;
-		d.missileTimer = 1.5 + 1.5 * roll();
-		d.launchRange = LaunchNear + (LaunchFar - LaunchNear) * (.5 + .5 * roll());
-		d.mark = hullSpot(roll());
-	}
+	d.missiles = hostile && !striker ? 1 : 2;
+	d.missileTimer = 1.5 + 1.5 * roll();
+	d.launchRange = LaunchNear + (LaunchFar - LaunchNear) * (.5 + .5 * roll());
+	d.mark = hullSpot(roll());
 	// The first of a new wing takes over from one that flew under this number before.
 	if (!hostile && slot % 8 == 0) { commander.order(d.wing(), Mission::Auto); }
 	const Ship& home = base(hostile);
@@ -332,8 +343,7 @@ void Battle::advance(double seconds)
 {
 	events.clear();
 	now += seconds;
-	defend(seconds, false);
-	if (duel) { defend(seconds, true); }
+	if (!duel) { defend(seconds); } // in a duel the ships only carry, their drones do all the fighting
 	decideTimer -= seconds;
 	if (decideTimer <= 0)
 	{
@@ -369,7 +379,7 @@ void Battle::decide()
 	std::vector<Contact> contacts[2];
 	for (const auto [e, id, b, d] : world->all.view<const Id, const Body, const Drone>().each())
 	{
-		pilots[d.hostile].push_back({ id.value, b.at, b.velocity, d.health, (!based(d) || d.age > LaunchTime) && !d.guard() && !d.striker, d.wing() });
+		pilots[d.hostile].push_back({ id.value, b.at, b.velocity, d.health, (!based(d) || d.age > LaunchTime) && !d.guard() && !d.striker && !d.low, d.wing(), nullptr, 1, d.fuel });
 		contacts[!d.hostile].push_back({ id.value, b.at, b.velocity });
 	}
 	// Own drones hear of the enemy from the ship's radar and aim with their own cameras. The attackers simply know.
@@ -380,7 +390,7 @@ void Battle::decide()
 	commander.direct(now, ship.at, pilots[0], contacts[0]);
 	for (int side = 0; side < 2; ++side)
 	{
-		auto orders = brains[side].decide(now, base(side).at, pilots[side], contacts[side]);
+		auto orders = brains[side].decide(now, base(side == 1).at, pilots[side], contacts[side]);
 		if (side == 0) { team.direct(now, ship.at, pilots[0], contacts[0], orders, random); }
 		for (const auto& [id, order] : orders)
 		{
@@ -461,7 +471,7 @@ void Battle::engage()
 	{
 		if (d.hostile || d.health <= 0 || d.age <= LaunchTime || d.interceptors <= 0 || commander.mission(d.wing()) == Mission::Return) { continue; }
 		stock += d.interceptors;
-		if (d.interceptorTimer <= 0) { ready.push_back({ id.value, &d, &b, Reach(b.at.z, length(b.velocity)), d.order.role != Role::Form || raiding(d) }); }
+		if (d.interceptorTimer <= 0) { ready.push_back({ id.value, &d, &b, Reach(b.at.z, length(b.velocity), Sidewinder9X), d.order.role != Role::Form || raiding(d) }); }
 	}
 
 	struct Threat { int id; Vec at, velocity; double eta; };
@@ -475,24 +485,33 @@ void Battle::engage()
 	}
 	std::sort(threats.begin(), threats.end(), [](const Threat& a, const Threat& b) { return a.eta < b.eta; });
 
-	/** Seconds until a shot of this drone gets there, with the turn that brings the target into the seeker first. */
-	const auto time = [&](const Shooter& s, const Threat& t, double limit)
+	const auto angle = [](const Vec& a, const Vec& b) { return std::acos(std::clamp(dot(unit(a), unit(b)), -1., 1.)); };
+	/** Seconds until a shot of this drone gets there, or -1, with the turn towards the meeting point first. That point goes into `ahead`. */
+	const auto time = [&](const Shooter& s, const Threat& t, double limit, Vec* ahead = nullptr)
 	{
-		const Vec to = t.at - s.body->at, nose = s.body->attitude.nose;
-		const double off = std::acos(std::clamp(dot(unit(to), nose), -1., 1.)) - Rocket::SeekerAngle;
-		if (off > 0 && s.busy) { return -1.; }
-		const double turning = std::max(off, 0.) / AimRate;
-		const double flying = s.reach.meets(s.body->at, t.at + t.velocity * turning, t.velocity, limit - turning);
-		return flying < 0 ? -1. : turning + flying;
+		double turning = 0, flying = 0;
+		for (int pass = 0; pass < 2; ++pass) // the turn moves the point, once more is close enough
+		{
+			flying = s.reach.meets(s.body->at, t.at + t.velocity * turning, t.velocity, limit - turning);
+			if (flying < Rocket::FuseDelay) { return -1.; }
+			const Vec way = t.at + t.velocity * (turning + flying) - s.body->at;
+			if (ahead) { *ahead = way; }
+			const double off = angle(s.body->velocity, way) - ShotCone;
+			if (off > 0 && s.busy) { return -1.; }
+			turning = std::max(off, 0.) / AimRate;
+		}
+		return turning + flying < limit ? turning + flying : -1.;
 	};
 	struct Shot { Vec at, velocity; int goal, shooter; };
 	std::vector<Shot> fired;
 	/** Fires, or turns to do so. */
 	const auto use = [&](const Shooter& s, const Threat& t)
 	{
-		if (!inSeeker(s.body->at, s.body->attitude.nose, t.at))
+		Vec way = t.at - s.body->at;
+		time(s, t, t.eta, &way);
+		if (angle(s.body->velocity, way) > ShotCone)
 		{
-			s.drone->order = { Role::Aim, -1, {}, unit(t.at - s.body->at) * DroneSpeed };
+			s.drone->order = { Role::Aim, -1, {}, unit(way) * DroneSpeed };
 			s.drone->orderAge = 0;
 			return;
 		}
@@ -555,7 +574,7 @@ void Battle::engage()
 	{
 		const entt::entity e = world->add(++lastId);
 		world->all.emplace<Body>(e, s.at, s.velocity);
-		world->all.emplace<Interceptor>(e, Rocket{}, s.goal, s.shooter);
+		world->all.emplace<Interceptor>(e, Rocket{ &Sidewinder9X }, s.goal, s.shooter);
 		events.push_back({ Event::Fired, lastId });
 	}
 }
@@ -574,16 +593,16 @@ void Battle::chase(double seconds)
 		}
 		const auto track = missileRadar.tracks.find(i.goal);
 		Vec at = target->at, velocity = target->velocity;
-		const bool sees = length(at - b.at) < SmallSeekerRange, told = track != missileRadar.tracks.end();
+		const bool sees = length(at - b.at) < SmallSeekerRange && inSeeker(b.at, b.velocity, at, *i.rocket.type), told = track != missileRadar.tracks.end();
 		if (!sees && told)
 		{
 			velocity = track->second.velocity;
 			at = track->second.at + velocity * (DecidePeriod - decideTimer); // the radar picture is that old
 		}
 		const Vec from = b.at;
-		i.rocket.fly(b.at, b.velocity, sees || told ? &at : nullptr, velocity, seconds);
+		i.rocket.fly(b.at, b.velocity, sees || told ? &at : nullptr, velocity, seconds, !sees && told);
 		// Both move during the step, so look from the target.
-		if (passes({}, from - target->at, b.at - target->at - target->velocity * seconds) < Rocket::Fuse)
+		if (i.rocket.armed() && passes({}, from - target->at, b.at - target->at - target->velocity * seconds) < Rocket::Fuse)
 		{
 			gone.push_back(id.value);
 			if (std::uniform_real_distribution<>(0, 1)(defenseRandom) < InterceptorChance)
@@ -596,6 +615,89 @@ void Battle::chase(double seconds)
 	for (const int id : gone) { world->remove(id); }
 }
 
+/** `desired` turned aside by a manoeuvre. */
+Vec swerved(const Vec& desired, double swerve, double around, double pace)
+{
+	const Vec ahead = unit(desired), side = unit(cross({ 0, 0, 1 }, ahead)), up = cross(ahead, side);
+	return (ahead * std::cos(swerve) + (side * std::cos(around) + up * std::sin(around)) * std::sin(swerve)) * (length(desired) * pace);
+}
+
+void Battle::foresee(int id, Drone& d, const Body& b, const Vec& desired, double hard)
+{
+	constexpr double Step = .1;
+	using Path = std::array<Vec, Drone::Ahead + 1>;
+	// Everybody who could come near, where they say they will be, or where their flight bends to if they are not telling.
+	std::vector<Path> others;
+	for (const auto [e, other, body, drone] : world->all.view<const Id, const Body, const Drone>().each())
+	{
+		const Vec apart = body.at - b.at;
+		if (other.value == id || drone.health <= 0 || dot(apart, apart) > Lookout * Lookout) { continue; }
+		const Vec closing = body.velocity - b.velocity;
+		const double t = std::clamp(-dot(apart, closing) / std::max(dot(closing, closing), 1.), 0., Drone::Ahead * Step);
+		if (length(apart + closing * t) > Elbow + 70 * t * t) { continue; } // both turning as hard as they can
+		Path& path = others.emplace_back();
+		const double age = now - drone.planned;
+		const bool told = drone.hostile == d.hostile && drone.planned >= 0 && age < .5;
+		for (int k = 0; k <= Drone::Ahead; ++k)
+		{
+			const double ahead = k * Step, place = (ahead + age) / Step;
+			const int from = std::min(int(place), Drone::Ahead - 1);
+			path[k] = told ? drone.path[from] + (drone.path[from + 1] - drone.path[from]) * (place - from) : body.at + body.velocity * ahead + drone.pull * (.5 * ahead * ahead);
+		}
+	}
+
+	struct Move { double swerve, around, pace, cost; };
+	std::array<Move, 19> moves;
+	int count = 0;
+	moves[count++] = { 0, 0, 1, 0 };
+	if (d.swerve > 0 || d.pace < 1) { moves[count++] = { d.swerve, d.around, d.pace, .1 + .2 * d.swerve }; } // stays with what it began
+	moves[count++] = { 0, 0, .7, .25 };
+	for (const double swerve : { .35, 1. })
+	{
+		for (int k = 0; k < 8; ++k) { moves[count++] = { swerve, k * .7853981633974483, 1, .1 + .3 * swerve }; }
+	}
+	PilotPolicy hand = d.hostile ? PilotPolicy{} : pilot;
+	hand.audit = nullptr;
+	double best = 1e9;
+	Path flown;
+	for (int m = 0; m < count; ++m)
+	{
+		const Move& move = moves[m];
+		double cost = move.cost;
+		if (cost >= best) { continue; }
+		const Vec way = swerved(desired, move.swerve, move.around, move.pace);
+		Vec at = b.at, velocity = b.velocity;
+		Attitude attitude = b.attitude;
+		flown[0] = at;
+		std::array<double, 64> nearest;
+		nearest.fill(Elbow);
+		const std::size_t known = std::min(others.size(), nearest.size());
+		for (int k = 1; k <= Drone::Ahead; ++k)
+		{
+			flyDrone(velocity, attitude, way, Step, true, m ? 1 : hard, hand);
+			at = at + velocity * Step;
+			flown[k] = at;
+			for (std::size_t i = 0; i < known; ++i)
+			{
+				// The closest they come between the two steps.
+				const Vec before = flown[k - 1] - others[i][k - 1], change = at - others[i][k] - before;
+				const double t = std::clamp(-dot(before, change) / std::max(dot(change, change), 1e-9), 0., 1.);
+				nearest[i] = std::min(nearest[i], length(before + change * t));
+			}
+			if (m && at.z < HardDeck) { cost += 1; }
+			if (m && !returning(d) && (ship.envelope(at - ship.velocity * (k * Step)) < 1 || (duel && rival.envelope(at - rival.velocity * (k * Step)) < 1))) { cost += 1; }
+		}
+		for (std::size_t i = 0; i < known; ++i) { cost += 4 * (1 - nearest[i] / Elbow); }
+		if (cost >= best) { continue; }
+		best = cost;
+		d.swerve = move.swerve;
+		d.around = move.around;
+		d.pace = move.pace;
+		d.path = flown;
+	}
+	d.planned = now;
+}
+
 void Battle::fly(double seconds)
 {
 	std::vector<Contact> foes[2]; // of own drones, of hostile ones
@@ -603,6 +705,11 @@ void Battle::fly(double seconds)
 
 	struct Fire { Vec at, velocity; Missile missile; };
 	std::vector<Fire> fired;
+	std::set<int> chased; // enemy drones an own missile is after. One at a time, the rest is for the guns
+	for (const auto [e, m] : world->all.view<const Missile>().each())
+	{
+		if (!m.hostile) { chased.insert(m.goal); }
+	}
 	for (const auto [e, id, b, d, aim] : world->all.view<const Id, Body, Drone, Aim>().each())
 	{
 		if (d.health <= 0) { continue; }
@@ -638,9 +745,9 @@ void Battle::fly(double seconds)
 				trigger(id.value, d, b, there.at, there.velocity + aim.error, false);
 			}
 
-			// Strikers go for the ship, escorts for the drone they were told to fight.
-			const int goal = d.hostile && !d.striker && world->living(d.order.target) ? d.order.target : -1;
-			if (d.missiles > 0 && d.missileTimer <= 0 && (goal >= 0 || (raiding(d) && !returning(d))))
+			// Those on a raid fire at the ship, all others at the drone they were told to fight.
+			const int goal = !(d.hostile ? d.striker : raiding(d)) && world->living(d.order.target) ? d.order.target : -1;
+			if (d.missiles > 0 && d.missileTimer <= 0 && ((goal >= 0 && (d.hostile || !chased.count(goal))) || (raiding(d) && !returning(d))))
 			{
 				const Ship& prey = base(!d.hostile);
 				const Vec to = (goal >= 0 ? world->get<Body>(goal)->at : prey.place(d.mark)) - b.at;
@@ -649,6 +756,7 @@ void Battle::fly(double seconds)
 				if (range > 600 && range < d.launchRange && dot(unit(b.velocity), to) > .9 * range && Reach(b.at.z, length(b.velocity)).meets(b.at, b.at + to, moving) >= 0)
 				{
 					fired.push_back({ b.at + Vec{ 0, 0, -6 }, b.velocity, { {}, d.mark, goal, d.hostile, b.at + to } });
+					if (!d.hostile && goal >= 0) { chased.insert(goal); }
 					--d.missiles;
 					d.missileTimer = 6;
 				}
@@ -660,11 +768,30 @@ void Battle::fly(double seconds)
 		if (d.health <= 0) { continue; }
 		// Hurries to its place in the formation, settles in gently.
 		const bool raid = d.hostile ? d.striker : raiding(d), forming = based(d) && !raid && d.order.role == Role::Form;
-		const double hard = d.breakTime > 0 ? 1 : raid && d.order.role == Role::Form ? .7
+		double hard = d.breakTime > 0 ? 1 : raid && d.order.role == Role::Form ? .7
 			: effort(d.order.role) + (forming ? .5 * std::clamp((length(post(d) - b.at) - 150) / 500, 0., 1.) : 0);
+		if (length(desired) > DroneSpeed) { desired = unit(desired) * DroneSpeed; }
+		// Not while it is shot out, throws itself at a missile, or among the bays, which are closer together than this allows.
+		if (d.age < LaunchTime || d.order.role == Role::Block || (returning(d) && length(b.at - base(d.hostile).at) < 900))
+		{
+			d.swerve = 0; d.pace = 1; d.planned = -1;
+		}
+		else if (d.planned < 0 || now - d.planned > (id.value % 2 ? .19 : .16)) // not everybody at once
+		{
+			foresee(id.value, d, b, desired, hard);
+		}
+		if (d.swerve > 0 || d.pace < 1) { desired = swerved(desired, d.swerve, d.around, d.pace); hard = 1; }
+		if (based(d)) // the others come from where nobody asks about their tanks
+		{
+			const double share = length(desired) / DroneSpeed;
+			d.fuel = std::max(0., d.fuel - share * share * seconds / Endurance);
+			d.low |= d.fuel * Endurance < 20 + 1.3 * length(base(d.hostile).at - b.at) / DroneSpeed;
+		}
+		const Vec before = b.velocity;
 		flyDrone(b.velocity, b.attitude, desired, seconds, !based(d) || d.age > EngineStart, hard, d.hostile ? PilotPolicy{} : pilot,
 			!d.hostile && controlTrace && (controlTrace->slot < 0 || d.slot == controlTrace->slot) ? controlTrace : nullptr);
 		b.at = b.at + b.velocity * seconds;
+		d.pull = d.pull + ((b.velocity - before) * (1 / seconds) - d.pull) * std::min(1., seconds * 10);
 	}
 	for (Fire& f : fired)
 	{
@@ -758,6 +885,7 @@ Vec Battle::wanted(int id, Drone& d, const Body& b)
 			age = 0;
 		}
 		Vec way = steer(order, b.at, age);
+		if (order.speed > 0) { way = unit(way) * order.speed; }
 		// Chased, half of them break hard into the attacker and half barrel roll.
 		if (order.role == Role::Defend && id % 2) { way = corkscrew(way, d.age * 2.5, .8); }
 		return way + (order.role == Role::Block ? Vec{} : avoid);
@@ -826,7 +954,7 @@ void Battle::home(double seconds)
 			if (!gone.empty() && gone.back() == id.value) { continue; }
 		}
 		bool reached = false;
-		if (homing && passes(point, from, b.at) < (atShip ? ShipFuse : Rocket::Fuse))
+		if (homing && (atShip || m.rocket.armed()) && passes(point, from, b.at) < (atShip ? ShipFuse : Rocket::Fuse)) // the hull sets it off by itself
 		{
 			if (atShip) { events.push_back({ Event::ShipHit, id.value, b.at, 2, !m.hostile }); }
 			else { drone->health -= 2; } // of 3, so a fresh drone limps home
@@ -838,29 +966,27 @@ void Battle::home(double seconds)
 	for (const int id : gone) { world->remove(id); }
 }
 
-void Battle::defend(double seconds, bool hostile)
+void Battle::defend(double seconds)
 {
-	const Ship& own = base(hostile);
-	double& timer = gunTimer[hostile];
-	timer -= seconds;
-	if (timer > 0 || !own.guns) { return; }
+	gunTimer -= seconds;
+	if (gunTimer > 0 || !ship.guns) { return; }
 	int nearest = -1;
 	double best = ShipGunRange;
 	for (const auto [e, id, b, m] : world->all.view<const Id, const Body, const Missile>().each())
 	{
-		const double range = length(b.at - own.at);
-		if (m.goal < 0 && m.hostile != hostile && range < best)
+		const double range = length(b.at - ship.at);
+		if (m.goal < 0 && range < best)
 		{
 			nearest = id.value;
 			best = range;
 		}
 	}
 	if (nearest < 0) { return; }
-	timer = ShipGunPeriod;
-	events.push_back({ Event::Defended, nearest, body(nearest)->at, 0, hostile });
+	gunTimer = ShipGunPeriod;
+	events.push_back({ Event::Defended, nearest, body(nearest)->at });
 	if (roll() < 2 * ShipGunChance - 1)
 	{
-		intercepted += !hostile;
+		++intercepted;
 		world->remove(nearest);
 	}
 }

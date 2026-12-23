@@ -106,6 +106,52 @@ int main(int argc, char** argv)
 		check("sideslip deg", m.sideslip() / Deg, -2, 2);
 		check("altitude held", m.position.z, 5100, 5300);
 	}
+	std::puts("right wing tip torn off, four engines out");
+	{
+		FlightModel m = start(), whole = start();
+		for (const int dead : { 0, 1, 6, 7 }) { m.engineRunning[dead] = whole.engineRunning[dead] = false; }
+		fly(m, 20, {});
+		fly(whole, 20, {});
+		const Vec before = m.pose().origin;
+		const double weight = m.mass, area = m.wingArea();
+		m.tearOff(1, 405);
+		const Vec after = m.pose().origin;
+		check("the ship does not jump, m", length(after - before), 0, 0.1);
+		check("weight left, %", m.mass / weight * 100, 90, 99.5);
+		check("wing left, %", m.wingArea() / area * 100, 85, 97);
+		double dip = 0;
+		for (int i = 0; i < 100; ++i)
+		{
+			fly(m, 0.1, {});
+			fly(whole, 0.1, {});
+			dip = std::fmax(dip, m.bank() / Deg);
+		}
+		check("drops the torn side at first, deg", dip, 0.03, 5);
+		fly(m, 110, { 0, 0, 1 });
+		fly(whole, 110, { 0, 0, 1 });
+		check("the flight computer catches it, bank deg", m.bank() / Deg, -3, 3);
+		check("full power holds it up, climb deg", m.climb() / Deg, -1, 1);
+		check("needs more angle of attack than a whole ship, deg", (m.alpha() - whole.alpha()) / Deg, 0.1, 6);
+		FlightModel mirror = start(), other = start();
+		mirror.tearOff(-1, 405);
+		other.tearOff(1, 405);
+		fly(mirror, 60, {});
+		fly(other, 60, {});
+		check("left mirrors right, m", std::fabs(mirror.pose().origin.y + other.pose().origin.y), 0, 0.01);
+	}
+	std::puts("most of the right wing gone, and the flight computer with it");
+	{
+		FlightModel m = start();
+		fly(m, 20, {});
+		m.tearOff(1, 115);
+		m.computer = false;
+		fly(m, 10, {});
+		check("rolls towards the missing wing, deg", m.bank() / Deg, 5, 90);
+		fly(m, 20, {});
+		check("goes right over, deg", m.bank() / Deg, 60, 180);
+		check("and falls, m", 5200 - m.position.z, 300, 5200);
+		check("numbers stay numbers", std::isfinite(m.position.x + m.velocity.z + m.rates.x), 1, 1);
+	}
 	std::puts("numerics");
 	{
 		const Command c{ 20 * Deg, 2 * Deg, 0.7 };

@@ -5,6 +5,8 @@
 #include "Missile.generated.h"
 
 class ACarrier;
+class UNiagaraComponent;
+class UNiagaraSystem;
 class UStaticMeshComponent;
 
 /** Shows one missile of the carrier's Battle, or an interceptor of its drones. */
@@ -23,11 +25,12 @@ public:
 
 private:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Body;
-	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Trail;
-	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Blast;
-	UPROPERTY() TObjectPtr<UMaterialInterface> GlowMaterial;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Flame;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UNiagaraComponent> Trail;
+	UPROPERTY() TObjectPtr<UNiagaraSystem> Blast;
 	UPROPERTY() TObjectPtr<ACarrier> Carrier;
 
 	int32 Id = -1;
-	float BlastTime = 0;
+	float DeadTime = 0;
+	FVector Velocity = FVector::ZeroVector;
 };

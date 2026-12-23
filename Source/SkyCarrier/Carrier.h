@@ -7,6 +7,8 @@
 #include "Carrier.generated.h"
 
 class ADrone;
+class UNiagaraComponent;
+class UNiagaraSystem;
 class AStaticMeshActor;
 class UCameraComponent;
 class UInstancedStaticMeshComponent;
@@ -51,6 +53,10 @@ public:
 	/** Where drone Slot hangs under the wing, relative to the carrier. */
 	static FTransform BaySlot(int32 Slot);
 
+	/** The piece of the ship, 0 to 6 from the left tip to the right one, that Y (cm, ship axes) belongs to. */
+	static int32 SectionAt(double Y);
+	bool IsTorn(int32 Section) const { return bTorn[Section]; }
+
 	FCarrierDefense Defense;
 	FVector Velocity = FVector::ZeroVector;
 	static constexpr int32 MaxStock = 80;
@@ -82,6 +88,10 @@ private:
 	void ShowMissile(int32 Id);
 	void ShowGun(const FVector& End);
 	void ShowRounds();
+	/** A piece goes with its engines, its drones and its share of the lift. */
+	void BreakOff(int32 Section);
+	/** Wrecked engines lose their rotors and burn, then the wing tips go, then a lost ship comes apart. */
+	void ShowDamage(float DeltaSeconds);
 
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Hull;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UInstancedStaticMeshComponent> Docked;
@@ -91,6 +101,16 @@ private:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> GunBeam;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UInstancedStaticMeshComponent> Tracers[2]; // own, hostile
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Props;
+
+	UPROPERTY() TObjectPtr<UNiagaraComponent> Fires[flight::FlightModel::Engines];
+	UPROPERTY() TArray<TObjectPtr<UNiagaraComponent>> Stumps; // burning edges where a piece came off
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Sections;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Plate;
+	UPROPERTY() TObjectPtr<class AWreck> Core;
+	bool bTorn[7] = {};
+	UPROPERTY() TObjectPtr<UNiagaraSystem> BlastEffect;
+	UPROPERTY() TObjectPtr<UNiagaraSystem> HitEffect;
+	UPROPERTY() TObjectPtr<UNiagaraSystem> BurnEffect;
 
 	UPROPERTY() TObjectPtr<AStaticMeshActor> Sea;
 	UPROPERTY() TObjectPtr<UMaterialInterface> HostileMaterial;
@@ -105,4 +125,5 @@ private:
 	float ReleaseTimer = 0;
 	UPROPERTY() TMap<int32, TObjectPtr<ADrone>> Drones; // by their number in the battle
 	float GunTime = 0;
+	float LostTime = 0, NextBlast = 0; // seconds since the ship was lost, until the next explosion on it
 };

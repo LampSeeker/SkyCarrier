@@ -2,6 +2,7 @@
 // MAPPO in small: all drones share one actor, a critic that also sees the state of the whole battle judges them, and
 // PPO moves the actor in small steps. The raids grow from a few drones to the size of the real game.
 #include "Lab.h"
+#include "Duel.h"
 #include "Backprop.h"
 #include "ControlPPO.h"
 #include "PilotEvaluation.h"
@@ -20,7 +21,7 @@
 using namespace flight;
 
 constexpr int Whole = 5; // facts about the battle that only the critic sees
-constexpr int CriticIn = Team::Seen + Whole;
+constexpr int Beside = Team::Friends * 2, CriticIn = Team::Full + Whole + Beside; // and what the friends next to it are up to
 const int Workers = std::max(1, int(std::thread::hardware_concurrency()) - 2);
 
 static void spread(size_t count, const std::function<void(size_t, int)>& work)
@@ -34,7 +35,7 @@ static void spread(size_t count, const std::function<void(size_t, int)>& work)
 struct Sample
 {
 	std::array<float, CriticIn> view;
-	int allowed, move;
+	int allowed, move, pace;
 	float chance, value = 0, advantage = 0, goal = 0;
 };
 
@@ -49,12 +50,31 @@ struct Raid
 	bool won = false;
 	double score = 0;
 	std::array<int, Moves> moves{};
+	std::array<int, Paces> paces{};
+	bool duel = false;
 };
 
-/** Plays one raid and works out what every decision was worth. */
-static void collect(Raid& job, const Net& actor, const Net& critic, bool stack, const NeuralPilot* pilot = nullptr, const control::Critic* value = nullptr)
+/** A duel with the face of a raid. Every other wing of ours strikes. */
+struct DuelRaid
 {
-	lab::Raid r(job.own, job.foes, job.plan, job.seed, true);
+	lab::Duel d;
+	Battle& battle = d.b;
+	double hull = 100, now = 0;
+
+	explicit DuelRaid(unsigned seed) : d(seed, 1, false) { d.counting = false; }
+	bool over() const { return d.over(); }
+	bool won() const { return d.hull[1] <= 0 && d.hull[0] > 0; }
+	int left() const { return d.stock[0] + battle.count(false); }
+	double damage() const { return (100 - std::max(d.hull[1], 0.)) / 100; }
+	void step(double seconds) { d.step(seconds); hull = d.hull[0]; now = d.now; }
+};
+static double damage(const lab::Raid&) { return 0; }
+static double damage(const DuelRaid& r) { return r.damage(); }
+
+/** Plays one battle and works out what every decision was worth. */
+template<class Game>
+static void collect(Game& r, Raid& job, const Net& actor, const Net& critic, bool stack, const NeuralPilot* pilot, const control::Critic* value)
+{
 	Battle& b = r.battle;
 	if (stack) { b.useLearnedStack(); }
 	else { b.commander.policy = Commander::Learned; }
@@ -74,7 +94,7 @@ static void collect(Raid& job, const Net& actor, const Net& critic, bool stack, 
 	std::map<int, int> credit;
 	const auto whole = [&] // what the side as a whole has gained
 	{
-		return 1. * b.kills / job.foes - .5 * (job.own - r.left()) / job.own - .7 * (100 - std::max(r.hull, 0.)) / 100;
+		return 1. * b.kills / job.foes - .5 * (job.own - r.left()) / job.own - .7 * (100 - std::max(r.hull, 0.)) / 100 + .7 * damage(r);
 	};
 	const auto tally = [&](int id) { return whole() + .05 * credit[id] + .03 * b.team.merit[id]; };
 	size_t read = 0;
@@ -93,15 +113,17 @@ static void collect(Raid& job, const Net& actor, const Net& critic, bool stack, 
 		for (; read < b.team.log.size(); ++read)
 		{
 			const Team::Step& s = b.team.log[read];
-			Mark m{ { {}, s.allowed, s.move, s.chance }, tally(s.id) };
+			Mark m{ { {}, s.allowed, s.move, s.pace, s.chance }, tally(s.id) };
 			std::copy(s.view.begin(), s.view.end(), m.sample.view.begin());
 			const double facts[Whole] = { b.count(false) / 50., b.count(true) / 30., b.count(false) / (b.count(true) + 1.) / 3, r.hull / 100, r.now / 200 };
-			for (int i = 0; i < Whole; ++i) { m.sample.view[Team::Seen + i] = float(facts[i]); }
+			for (int i = 0; i < Whole; ++i) { m.sample.view[Team::Full + i] = float(facts[i]); }
+			std::copy(s.beside.begin(), s.beside.end(), m.sample.view.end() - Beside);
 			Net::Pass p;
 			critic.run(m.sample.view.data(), p);
 			m.sample.value = p.y[0];
 			paths[s.id].push_back(m);
 			++job.moves[s.move];
+			++job.paces[s.pace];
 		}
 	}
 	job.won = r.won();
@@ -129,6 +151,12 @@ static void collect(Raid& job, const Net& actor, const Net& critic, bool stack, 
 	}
 }
 
+static void collect(Raid& job, const Net& actor, const Net& critic, bool stack, const NeuralPilot* pilot = nullptr, const control::Critic* value = nullptr)
+{
+	if (job.duel) { DuelRaid r(job.seed); collect(r, job, actor, critic, stack, pilot, value); }
+	else { lab::Raid r(job.own, job.foes, job.plan, job.seed, true); collect(r, job, actor, critic, stack, pilot, value); }
+}
+
 static void learn(std::vector<Sample>& all, Net& actor, Net& critic, Adam& adamA, Adam& adamC, float rate, std::mt19937& random)
 {
 	double mean = 0, var = 0;
@@ -152,18 +180,27 @@ static void learn(std::vector<Sample>& all, Net& actor, Net& critic, Adam& adamA
 					const Sample& s = all[order[from + k]];
 					Net::Pass p;
 					actor.run(s.view.data(), p);
-					float most = -1e9f, sum = 0, chance[Moves] = {}, entropy = 0;
-					for (int i = 0; i < Moves; ++i) { if (s.allowed >> i & 1) { most = std::max(most, p.y[i]); } }
-					for (int i = 0; i < Moves; ++i) { if (s.allowed >> i & 1) { sum += chance[i] = std::exp(p.y[i] - most); } }
-					for (float& x : chance) { x /= sum; if (x > 0) { entropy -= x * std::log(x); } }
-					const float ratio = std::exp(std::log(chance[s.move] + 1e-9f) - s.chance), gain = float(s.advantage - mean) * scale;
+					// Two choices at once, the move and, for a network that has it, the pace.
+					float chance[Moves + Paces] = {}, entropy[2] = {};
+					const int choices = actor.out > Moves ? 2 : 1, chosen[2] = { s.move, Moves + s.pace };
+					float now = 0;
+					for (int head = 0; head < choices; ++head)
+					{
+						const int first = head * Moves, last = head ? Moves + Paces : Moves;
+						float most = -1e9f, sum = 0;
+						for (int i = first; i < last; ++i) { if (s.allowed >> i & 1) { most = std::max(most, p.y[i]); } }
+						for (int i = first; i < last; ++i) { if (s.allowed >> i & 1) { sum += chance[i] = std::exp(p.y[i] - most); } }
+						for (int i = first; i < last; ++i) { chance[i] /= sum; if (chance[i] > 0) { entropy[head] -= chance[i] * std::log(chance[i]); } }
+						now += std::log(chance[chosen[head]] + 1e-9f);
+					}
+					const float ratio = std::exp(now - s.chance), gain = float(s.advantage - mean) * scale;
 					const bool clipped = (gain > 0 && ratio > 1.2f) || (gain < 0 && ratio < .8f);
-					float error[8] = {};
-					for (int i = 0; i < Moves; ++i)
+					float error[Moves + Paces] = {};
+					for (int i = 0; i < actor.out; ++i)
 					{
 						if (!(s.allowed >> i & 1)) { continue; }
-						if (!clipped) { error[i] -= gain * ratio * ((i == s.move) - chance[i]) / n; }
-						error[i] += .005f * chance[i] * (std::log(chance[i] + 1e-9f) + entropy) / n; // keeps trying things
+						if (!clipped) { error[i] -= gain * ratio * ((i == chosen[i >= Moves]) - chance[i]) / n; }
+						error[i] += .005f * chance[i] * (std::log(chance[i] + 1e-9f) + entropy[i >= Moves]) / n; // keeps trying things
 					}
 					back(actor, s.view.data(), p, error, ga[w]);
 					critic.run(s.view.data(), p);
@@ -275,6 +312,8 @@ int main(int argc, char** argv)
 	}
 	if (rounds > 0 && argc == 4 && std::string_view(argv[3]) == "-scratch") { return scratch::train(rounds, games); }
 	if (rounds > 0 && argc == 4 && std::string_view(argv[3]) == "-joint") { return trainJoint(rounds, games); }
+	if (rounds > 0 && argc == 4 && std::string_view(argv[3]) == "-rejoint") { return retrainJoint(rounds, games, false); }
+	if (rounds > 0 && argc == 4 && std::string_view(argv[3]) == "-pace") { return retrainJoint(rounds, games, true); }
 	if (rounds < 1 || (argc > 3 && std::string_view(argv[3]) != "-pilot")) { return 2; }
 	const bool stack = argc > 3;
 	const PilotPolicy pilot = stack ? Battle::learnedPilot() : PilotPolicy{};

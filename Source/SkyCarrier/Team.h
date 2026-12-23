@@ -22,7 +22,7 @@ struct Net
 	Net() = default;
 	Net(int inputs, int outputs) : in(inputs), out(outputs), weights(size()) {}
 	int size() const { return (in + 1) * Hidden + (Hidden + 1) * Hidden + (Hidden + 1) * out; }
-	struct Pass { std::array<float, Hidden> a, b; std::array<float, 8> y; };
+	struct Pass { std::array<float, Hidden> a, b; std::array<float, 10> y; };
 	void run(const float* x, Pass& pass) const;
 };
 
@@ -37,6 +37,10 @@ enum class Move
 };
 constexpr int Moves = 6;
 
+/** How fast it does that, a second choice for networks with that many more outputs. */
+constexpr int Paces = 4;
+constexpr double PaceSpeed[Paces] = { 0, 200, 250, DroneSpeed }; // as the rules would, tight turns, saving fuel, flat out
+
 class Team
 {
 public:
@@ -44,12 +48,23 @@ public:
 	static constexpr double Range = 4000; // no enemy closer than this, no fight
 	static constexpr int Friends = 3;
 	static constexpr int Seen = 24 + Friends * 8 + 4;
-	using View = std::array<float, Seen>;
+	static constexpr int Full = Seen + 1; // and the fuel, for networks that choose their speed
+	using View = std::array<float, Full>;
 
 	/** Replaces the orders of the drones that are in a fight. */
 	void direct(double now, const Vec& home, const std::vector<Pilot>& pilots, const std::vector<Contact>& contacts, std::map<int, Order>& orders, std::mt19937& random);
 
 	const Net* net = nullptr;
+
+	/** What the network made of one drone's situation, for showing. Whoever sets `watch` empties `thoughts`. */
+	struct Thought
+	{
+		int id, move, target;
+		std::array<float, Moves> odds; // 0 for a move that is not open to it
+		int pace;
+	};
+	bool watch = false;
+	std::vector<Thought> thoughts;
 
 	// For training only.
 	struct Step
@@ -58,7 +73,9 @@ public:
 		View view;
 		int allowed; // a bit for every move
 		int move;
-		float chance; // log
+		float chance; // log, of the pace as well
+		int pace = 0;
+		std::array<float, Friends * 2> beside{}; // how fast the friends in the view chose to be and their fuel, for the critic
 	};
 	bool explore = false;
 	std::array<int, Moves>* histogram = nullptr; // optional count of decisions, before order execution
@@ -71,7 +88,7 @@ private:
 	{
 		Move move = Move::Rules;
 		double until = -100;
-		int target = -1, saving = -1;
+		int target = -1, saving = -1, pace = 0;
 	};
 	std::map<int, Memory> memory;
 };

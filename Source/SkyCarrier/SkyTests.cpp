@@ -3,15 +3,21 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Carrier.h"
 #include "FormationPawn.h"
 #include "Drone.h"
 #include "DynamicRHI.h"
+#include "Effects.h"
+#include "Wreck.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraScript.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/Paths.h"
 #include "Missile.h"
+#include "RenderTimer.h"
 #include "Tests/AutomationCommon.h"
 #include "UnrealClient.h"
 
@@ -141,6 +147,19 @@ bool FFormationTest::RunTest(const FString&)
 	TestFalse("course has no carrier", bool(TActorIterator<ACarrier>(Lab->GetWorld())));
 	TestFalse("course has no combat drones", bool(TActorIterator<ADrone>(Lab->GetWorld())));
 	Lab->Restart();
+	if (Lab->bTeam)
+	{
+		Until(this,TEXT("replacement"),75,[Lab] { return Lab->Course.time() >= 20.5; });
+		Shot(TEXT("survey_handover"));
+		Until(this,TEXT("survey return"),180,[Lab] { return Lab->Finished(); });
+		Do([this,Lab]
+		{
+			TestTrue("camera task reassigned",Lab->Team.failed>=0 && Lab->Team.replacement>=0 && Lab->Team.failed!=Lab->Team.replacement);
+			TestTrue("coverage, separation and return",Lab->Team.success(Lab->Course));
+			TestTrue("powered forward flight",Lab->Motion.samples>0 && Lab->Motion.minForward>0 && !Lab->Motion.invalid && !Lab->Motion.flipped);
+		});
+		return true;
+	}
 	if (Lab->bChoice)
 	{
 		Until(this,TEXT("survey final leg"),90,[Lab] { return Lab->Course.time() >= 36; });
@@ -232,6 +251,7 @@ bool FDuelTest::RunTest(const FString&)
 		const FVector At = Rival->GetActorLocation() + FVector(-90000, -60000, 35000);
 		ACameraActor* Camera = FindShip()->GetWorld()->SpawnActor<ACameraActor>(At, (Rival->GetActorLocation() - At).Rotation());
 		Camera->AttachToActor(FindShip()->Rival, FAttachmentTransformRules::KeepWorldTransform);
+		Camera->GetCameraComponent()->SetConstraintAspectRatio(false); // no black bars on a wide screen
 		FindShip()->GetWorld()->GetFirstPlayerController()->SetViewTarget(Camera);
 	});
 	Shot(TEXT("8_rival"));
@@ -242,7 +262,7 @@ bool FDuelTest::RunTest(const FString&)
 	{
 		UE_LOG(LogTemp, Display, TEXT("DUEL hull %.0f, enemy hull %.0f, out %d and %d"), FindShip()->Defense.Hull, FindShip()->Rival->Defense.Hull, Count(false), Count(true));
 		TestTrue("both fly on", FindShip()->GetActorLocation().Z > 150000 && FindShip()->Rival->GetActorLocation().Z > 150000);
-		if (!FindShip()->Outcome) { FindShip()->Rival->TakeHit(100); }
+		if (!FindShip()->Outcome) { FindShip()->Rival->TakeHit(200); }
 	});
 	Until(this, TEXT("the duel is decided"), 5, [] { return FindShip()->Outcome != 0; });
 	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(1));
@@ -451,6 +471,161 @@ bool FLateTest::RunTest(const FString&)
 	return true;
 }
 
+// Every effect side by side at several ages, for looking at. Counts what is still running after they should be over.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEffectsTest, "SkyCarrier.Effects", EAutomationTestFlags::ClientContext | EAutomationTestFlags::PerfFilter)
+
+bool FEffectsTest::RunTest(const FString&)
+{
+	for (const TCHAR* Name : { TEXT("NS_Blast"), TEXT("NS_Hit"), TEXT("NS_Burn"), TEXT("NS_Trail") })
+	{
+		// Saved before its last compile, an emitter runs the bare template: a white dot.
+		UNiagaraSystem* System = LoadObject<UNiagaraSystem>(nullptr, *FString::Printf(TEXT("/Game/Effects/%s"), Name));
+		System->WaitForCompilationComplete();
+		for (const FNiagaraEmitterHandle& Emitter : System->GetEmitterHandles())
+		{
+			TestTrue(FString::Printf(TEXT("%s %s is compiled"), Name, *Emitter.GetName().ToString()), Emitter.GetEmitterData()->UpdateScriptProps.Script->GetVMExecutableData().Attributes.ContainsByPredicate(
+				[](const FNiagaraVariableBase& Attribute) { return Attribute.GetName() == "Color"; }));
+		}
+	}
+	if (!TestNotNull("carrier possessed", FindShip())) { return false; }
+	FindShip()->GetController()->SetIgnoreLookInput(true);
+	const auto Active = [](const TCHAR* System)
+	{
+		int32 N = 0;
+		for (TObjectIterator<UNiagaraComponent> It; It; ++It) { N += It->GetWorld() == FindShip()->GetWorld() && It->IsActive() && It->GetAsset() && It->GetAsset()->GetName() == System; }
+		return N;
+	};
+	const TSharedRef<FVector> Eye = MakeShared<FVector>();
+	Do([Eye]
+	{
+		*Eye = FindShip()->GetActorLocation() + FVector(0, 0, 60000);
+		FindShip()->GetWorld()->GetFirstPlayerController()->SetViewTarget(FindShip()->GetWorld()->SpawnActor<ACameraActor>(*Eye, FRotator(-4, 90, 0)));
+	});
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(2));
+	const float Ages[] = { 2.4f, 1.4f, 0.8f, 0.4f, 0.18f, 0.06f };
+	for (int32 I = 0; I < 6; ++I)
+	{
+		Do([Eye, I]
+		{
+			const auto Row = [&](const TCHAR* Name, double Ahead, double Up, double Step)
+			{
+				UNiagaraSystem* System = LoadObject<UNiagaraSystem>(nullptr, *FString::Printf(TEXT("/Game/Effects/%s"), Name));
+				Effects::Burst(FindShip(), System, *Eye + FVector((2.5 - I) * -Step, Ahead, Up), 1, FVector::ZeroVector);
+			};
+			Row(TEXT("NS_Blast"), 60000, 6000, 14000);
+			Row(TEXT("NS_Hit"), 16000, -3200, 3200);
+		});
+		ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(I < 5 ? Ages[I] - Ages[I + 1] : Ages[I]));
+	}
+	Do([this, Active] { TestTrue("explosions run", Active(TEXT("NS_Blast")) >= 5); });
+	Shot(TEXT("9_effects"));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(5));
+	Do([this, Active] { TestEqual("explosions end", Active(TEXT("NS_Blast")) + Active(TEXT("NS_Hit")), 0); });
+	Do([] { FindShip()->GetWorld()->GetFirstPlayerController()->SetViewTarget(FindShip()); FindShip()->Defense.Hull = 60; });
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(5));
+	Do([this, Active] { TestEqual("three wrecked engines burn", Active(TEXT("NS_Burn")), 3); });
+	Shot(TEXT("9_burning"));
+	const auto Wrecks = []
+	{
+		int32 N = 0;
+		for (TActorIterator<AWreck> It(FindShip()->GetWorld()); It; ++It) { ++N; }
+		return N;
+	};
+	Do([this, Wrecks] { TestEqual("the rotors of three engines are gone", Wrecks(), 6); });
+	const TSharedRef<double> Whole = MakeShared<double>(0);
+	Do([Whole] { *Whole = FindShip()->Flight->wingArea(); FindShip()->Defense.Hull = 45; });
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(1.2f));
+	Do([this, Whole] { TestTrue("the lost tip carries nothing any more", FindShip()->Flight->wingArea() < *Whole * 0.95); });
+	Shot(TEXT("9_tip"));
+	Do([] { FindShip()->Defense.Hull = 0; });
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(2));
+	Shot(TEXT("9_lost"));
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(2));
+	Shot(TEXT("9_lost_b"));
+	Do([this]
+	{
+		// Four seconds in, the right wing and part of the left one are gone. No fire may stay behind in the air.
+		int32 Astray = 0, OnWrecks = 0;
+		for (TObjectIterator<UNiagaraComponent> It; It; ++It)
+		{
+			if (It->GetWorld() != FindShip()->GetWorld() || !It->IsActive() || !It->GetAsset() || It->GetAsset()->GetName() != TEXT("NS_Burn") || !It->GetAttachParent()) { continue; }
+			const bool bOnShip = It->GetAttachParent()->GetOwner() == FindShip();
+			OnWrecks += !bOnShip;
+			Astray += bOnShip && FindShip()->IsTorn(ACarrier::SectionAt(It->GetRelativeLocation().Y));
+		}
+		TestEqual("fires where the wing is gone", Astray, 0);
+		TestTrue("wrecks burn on their way down", OnWrecks > 0);
+	});
+	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(4));
+	Shot(TEXT("9_lost_c"));
+	Do([this] { TestTrue("a lost ship noses over", FindShip()->GetActorRotation().Pitch < 0); });
+	Until(this, TEXT("every wreck comes down"), 60, [Wrecks] { return Wrecks() == 0; });
+	return true;
+}
+
+// Both sides' first drones in a duel, some 60 at once: frame cost from the ship and from inside the fight. Needs -Duel, run it alone.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFightTest, "SkyCarrier.Fight", EAutomationTestFlags::ClientContext | EAutomationTestFlags::PerfFilter)
+
+bool FFightTest::RunTest(const FString&)
+{
+	if (!TestNotNull("carrier possessed", FindShip()) || !TestNotNull("the enemy has a ship", FindShip()->Rival.Get())) { return false; }
+	FindShip()->GetController()->SetIgnoreLookInput(true);
+	GEngine->Exec(FindShip()->GetWorld(), TEXT("r.VSync 0"));
+	GEngine->Exec(FindShip()->GetWorld(), TEXT("t.MaxFPS 0"));
+	const auto Measure = [](const TCHAR* View, float Length)
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([View, Length, Last = 0.0, Sum = 0.0, Game = 0.0, Draw = 0.0, Gpu = 0.0, Frames = TArray<float>()]() mutable
+		{
+			const double Now = FPlatformTime::Seconds();
+			if (Last == 0) { Last = Now; return false; }
+			Frames.Add((Now - Last) * 1000);
+			Sum += Now - Last;
+			Last = Now;
+			Game += FPlatformTime::ToMilliseconds(GGameThreadTime);
+			Draw += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+			Gpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+			if (Sum < Length) { return false; }
+			Frames.Sort();
+			const int32 N = Frames.Num();
+			UE_LOG(LogTemp, Display, TEXT("FIGHT %-6s frame %.1f ms  game %.1f  draw %.1f  gpu %.1f  p99 %.1f  worst %.1f  (%d frames, %d against %d)"), View, Sum * 1000 / N, Game / N, Draw / N, Gpu / N, Frames[N * 99 / 100], Frames.Last(), N, Count(false), Count(true));
+			return true;
+		}));
+	};
+	Do([] { FindShip()->GetController()->SetControlRotation((FindShip()->Rival->GetActorLocation() - FindShip()->GetActorLocation()).Rotation() + FRotator(-8, 12, 0)); });
+	Do([] { for (int32 I = 0; I < 5; ++I) { FindShip()->LaunchDrones(); } });
+	Until(this, TEXT("both sides out"), 70, [] { return Count(false) + Count(true) >= 56; });
+	Do([] { FindShip()->OrderWings(flight::Mission::Strike); });
+	Until(this, TEXT("first missile"), 90, [] { return bool(TActorIterator<AMissile>(FindShip()->GetWorld())); });
+	Measure(TEXT("ship"), 10);
+	Shot(TEXT("9_ship"));
+	Do([]
+	{
+		// Behind the drone nearest to an enemy one, so that the fight fills the view.
+		ADrone* Best = nullptr;
+		double Closest = TNumericLimits<double>::Max();
+		for (TActorIterator<ADrone> A(FindShip()->GetWorld()); A; ++A)
+		{
+			for (TActorIterator<ADrone> B(FindShip()->GetWorld()); B && !A->bHostile && A->IsAlive(); ++B)
+			{
+				const double D = FVector::Dist(A->GetActorLocation(), B->GetActorLocation());
+				if (B->bHostile && B->IsAlive() && D < Closest) { Closest = D; Best = *A; }
+			}
+		}
+		if (!Best) { return; }
+		const FVector Ahead = Best->GetActorForwardVector();
+		ACameraActor* Camera = FindShip()->GetWorld()->SpawnActor<ACameraActor>(Best->GetActorLocation() - Ahead * 9000 + FVector(0, 0, 2500), Ahead.Rotation());
+		Camera->AttachToActor(Best, FAttachmentTransformRules::KeepWorldTransform);
+		FindShip()->GetWorld()->GetFirstPlayerController()->SetViewTarget(Camera);
+	});
+	Shot(TEXT("9_fight_a"));
+	Measure(TEXT("fight"), 10);
+	Shot(TEXT("9_fight_b"));
+	Do([] { FindShip()->GetWorld()->GetFirstPlayerController()->SetViewTarget(FindShip()); });
+	Measure(TEXT("late"), 8);
+	Shot(TEXT("9_late"));
+	return true;
+}
+
 bool FOrdersTest::RunTest(const FString&)
 {
 	if (!TestNotNull("carrier possessed", FindShip()))
@@ -497,11 +672,12 @@ bool FBattleTest::RunTest(const FString&)
 		{
 			Seen->Add(int32(It->GetRole()) + 10 * It->bHostile);
 		}
-		if (TActorIterator<AMissile>(FindShip()->GetWorld())) { Seen->Add(100); }
+		if (FindShip()->Battle->inbound()) { Seen->Add(100); }
 	};
 	FormedUp(this);
 	Shot(TEXT("3_formation"));
-	Until(this, TEXT("one presses while the other covers"), 40, [=] { Watch(); return Seen->Contains(int32(flight::Role::Engage)) && Seen->Contains(int32(flight::Role::Cover)); });
+	// Pairs that press and cover are how the rules fight, a network shares out the work as it likes.
+	Until(this, TEXT("one presses while the other covers"), 60, [=] { Watch(); return Seen->Contains(int32(flight::Role::Engage)) && (FindShip()->Battle->team.net || Seen->Contains(int32(flight::Role::Cover))); });
 	Shot(TEXT("4_battle"));
 	Until(this, TEXT("wave destroyed"), 180, [=] { Watch(); return Count(true) == 0; });
 	Do([=, this]

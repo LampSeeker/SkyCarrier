@@ -90,8 +90,7 @@ FlightModel::FlightModel(const Vec& start, double heading, double speed)
 	, alphaLimit(11 * Degree)
 {
 	// Mass sits in the wing in proportion to its volume, plus a centre body.
-	struct Lump { Vec at; double mass, chord; };
-	std::vector<Lump> lumps{ { { 5, 0, -12 }, 0, 0 } };
+	lumps = { { { 5, 0, -12 }, 0, 0 } };
 	double volume = 0, neutral = 0, chordSquared = 0;
 	for (const int side : { -1, 1 })
 	{
@@ -109,7 +108,7 @@ FlightModel::FlightModel(const Vec& start, double heading, double speed)
 			p.area = chord * slant;
 			p.span = side * m.y / HalfSpan;
 			panels.push_back(p);
-			const double projected = chord * width;
+			const double projected = panels.back().projected = chord * width;
 			area += projected;
 			neutral += projected * p.at.x;
 			chordSquared += projected * chord;
@@ -127,12 +126,7 @@ FlightModel::FlightModel(const Vec& start, double heading, double speed)
 	gravityCentre = gravityCentre * (1 / total);
 	// Ballast fore and aft puts the balance point 4% of the mean chord ahead of the neutral point.
 	gravityCentre.x = neutral / area + 0.04 * chordSquared / area;
-	for (const Lump& l : lumps)
-	{
-		const Vec r = l.at - gravityCentre;
-		const double own = l.chord * l.chord / 18;
-		inertia = inertia + Vec{ r.y * r.y + r.z * r.z, r.x * r.x + r.z * r.z + own, r.x * r.x + r.y * r.y + own } * l.mass;
-	}
+	setInertia();
 	for (Panel& p : panels)
 	{
 		p.at = p.at - gravityCentre;
@@ -144,6 +138,49 @@ FlightModel::FlightModel(const Vec& start, double heading, double speed)
 	const double angle = std::min(alphaLimit, mass * Gravity / (0.5 * airDensity(position.z) * speed * speed * area * LiftSlope));
 	const double s = std::sin(-angle / 2), c = std::cos(angle / 2);
 	attitude = { -attitude.z * s, attitude.w * s, attitude.z * c, attitude.w * c };
+}
+
+void FlightModel::setInertia()
+{
+	inertia = {};
+	for (const Lump& l : lumps)
+	{
+		const Vec r = l.at - gravityCentre;
+		const double own = l.chord * l.chord / 18;
+		inertia = inertia + Vec{ r.y * r.y + r.z * r.z, r.x * r.x + r.z * r.z + own, r.x * r.x + r.y * r.y + own } * l.mass;
+	}
+}
+
+void FlightModel::tearOff(int side, double y)
+{
+	const auto gone = [&](const Vec& at) { return at.y * side > y; };
+	double left = mass;
+	Vec moment = gravityCentre * mass;
+	for (const Lump& l : lumps)
+	{
+		if (gone(l.at))
+		{
+			left -= l.mass;
+			moment = moment - l.at * l.mass;
+		}
+	}
+	if (left == mass) { return; }
+	const Vec shift = moment * (1 / left) - gravityCentre;
+	std::erase_if(lumps, [&](const Lump& l) { return gone(l.at); });
+	std::erase_if(panels, [&](const Panel& p) { return gone(p.at + gravityCentre); });
+	area = 0;
+	for (Panel& p : panels)
+	{
+		p.at = p.at - shift;
+		area += p.projected;
+	}
+	for (int i = 0; i < Engines; ++i) { engineThere[i] &= !gone(Hubs[i]); }
+	// The rest flies on as it was. Only the point its motion is measured at moves.
+	position = position + attitude.rotate(shift);
+	velocity = velocity + attitude.rotate(cross(rates, shift));
+	gravityCentre = gravityCentre + shift;
+	mass = left;
+	setInertia();
 }
 
 FlightModel::Pose FlightModel::pose() const
@@ -225,7 +262,7 @@ void FlightModel::control(const Command& command)
 
 void FlightModel::step(const Command& command)
 {
-	control(command);
+	if (computer) { control(command); }
 	const double density = airDensity(position.z);
 	const Vec air = attitude.unrotate(velocity - wind);
 	Vec force, torque;
@@ -268,8 +305,8 @@ void FlightModel::step(const Command& command)
 	{
 		// Electric motors still have to spin 30 m blades up: a few seconds of lag.
 		const double side = Hubs[i].y > 0 ? 1 : -1;
-		const double wanted = engineRunning[i] ? std::clamp(command.throttle * (1 - 0.3 * rudder * side), 0.0, 1.0) : 0;
-		power[i] += (wanted - power[i]) * Step / 3;
+		const double wanted = engineRunning[i] && engineThere[i] ? std::clamp(command.throttle * (1 - 0.3 * rudder * side), 0.0, 1.0) : 0;
+		power[i] = engineThere[i] ? power[i] + (wanted - power[i]) * Step / 3 : 0;
 		const double thrust = std::min(StaticThrust * power[i], PropEfficiency * EnginePower * power[i] / std::max(air.x, 1.0));
 		push(Hubs[i] - gravityCentre, { thrust, 0, 0 });
 	}

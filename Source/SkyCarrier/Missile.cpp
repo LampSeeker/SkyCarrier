@@ -2,17 +2,24 @@
 
 #include "Carrier.h"
 #include "Components/StaticMeshComponent.h"
+#include "Effects.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+	constexpr float TrailLife = 3.2f;
+}
 
 AMissile::AMissile()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cone(TEXT("/Engine/BasicShapes/Cone"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere"));
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Glow(TEXT("/Game/Materials/M_Glow"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> FlameFinder(TEXT("/Game/Effects/M_Flame"));
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> TrailFinder(TEXT("/Game/Effects/NS_Trail"));
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> BlastFinder(TEXT("/Game/Effects/NS_Blast"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Model(TEXT("/Game/Models/Missile"));
-	GlowMaterial = Glow.Object;
+	Blast = BlastFinder.Object;
 	RootComponent = CreateDefaultSubobject<USceneComponent>("Root");
 	const auto Add = [this](const TCHAR* Name, UStaticMesh* Mesh)
 	{
@@ -26,11 +33,15 @@ AMissile::AMissile()
 	// Oversized like the drones, to be readable beside the ship.
 	Body = Add(TEXT("Body"), Model.Object);
 	Body->SetRelativeScale3D(FVector(6)); // 3.65 m long as imported
-	Trail = Add(TEXT("Trail"), Cone.Object);
-	Trail->SetRelativeLocationAndRotation(FVector(-7050, 0, 0), FRotator(90, 0, 0)); // tip backwards
-	Trail->SetRelativeScale3D(FVector(1.5, 1.5, 120));
-	Blast = Add(TEXT("Blast"), Sphere.Object);
-	Blast->SetVisibility(false);
+	Flame = Add(TEXT("Flame"), Cone.Object);
+	Flame->SetMaterial(0, FlameFinder.Object);
+	Flame->SetRelativeLocationAndRotation(FVector(-2100, 0, 0), FRotator(90, 0, 0)); // tip backwards
+	Flame->SetRelativeScale3D(FVector(1.7, 1.7, 21));
+	Trail = CreateDefaultSubobject<UNiagaraComponent>("Trail");
+	Trail->SetupAttachment(RootComponent);
+	Trail->SetRelativeLocation(FVector(-1300, 0, 0));
+	Trail->SetAsset(TrailFinder.Object);
+	Trail->SetAutoActivate(false);
 }
 
 void AMissile::Init(ACarrier* InCarrier, int32 InId)
@@ -38,13 +49,9 @@ void AMissile::Init(ACarrier* InCarrier, int32 InId)
 	Carrier = InCarrier;
 	Id = InId;
 	AddTickPrerequisiteActor(Carrier);
-	const auto Glow = [this](UStaticMeshComponent* Component, const FLinearColor& Color)
-	{
-		Component->SetMaterial(0, GlowMaterial);
-		Component->CreateDynamicMaterialInstance(0)->SetVectorParameterValue("Color", Color);
-	};
-	Glow(Trail, IsInterceptor() ? FLinearColor(0.5f, 5, 10) : FLinearColor(8, 5, 1.5f));
-	Glow(Blast, FLinearColor(12, 4, 0.8f));
+	Flame->CreateDynamicMaterialInstance(0)->SetVectorParameterValue("Color", IsInterceptor() ? FLinearColor(10, 18, 34) : FLinearColor(40, 17, 5));
+	Effects::ShapeTrail(Trail, 260, TrailLife, FLinearColor(0.95f, 0.95f, 0.95f, 0.7f));
+	Trail->Activate();
 }
 
 bool AMissile::IsLive() const { return Carrier && Carrier->Battle->body(Id); }
@@ -57,26 +64,26 @@ void AMissile::Tick(float DeltaSeconds)
 	if (IsLive())
 	{
 		const flight::Body& Now = *Carrier->Battle->body(Id);
-		SetActorLocationAndRotation(Centimetres(Now.at), Centimetres(Now.velocity).Rotation());
+		Velocity = Centimetres(Now.velocity);
+		SetActorLocationAndRotation(Centimetres(Now.at), Velocity.Rotation());
 		if (!Carrier->Battle->rocket(Id)->burning())
 		{
 			// Only a glint left to follow it by once the motor is out.
-			Trail->SetRelativeLocation(FVector(-1350, 0, 0));
-			Trail->SetRelativeScale3D(FVector(0.6, 0.6, 12));
+			Flame->SetRelativeLocation(FVector(-1350, 0, 0));
+			Flame->SetRelativeScale3D(FVector(0.6, 0.6, 5));
+			if (Trail->IsActive()) { Trail->Deactivate(); }
 		}
 		return;
 	}
-	if (BlastTime == 0)
+	if (DeadTime == 0)
 	{
 		Body->SetVisibility(false);
-		Trail->SetVisibility(false);
-		Blast->SetVisibility(true);
+		Flame->SetVisibility(false);
+		Trail->Deactivate();
+		Effects::Burst(this, Blast, GetActorLocation(), 0.6f, Velocity * 0.2);
 	}
-	constexpr float BlastLength = 0.6f;
-	BlastTime += DeltaSeconds;
-	Blast->SetWorldScale3D(FVector(15 + 60 * FMath::Sqrt(BlastTime)));
-	Cast<UMaterialInstanceDynamic>(Blast->GetMaterial(0))->SetScalarParameterValue("Opacity", FMath::Max(0.f, 1 - BlastTime / BlastLength));
-	if (BlastTime > BlastLength)
+	DeadTime += DeltaSeconds;
+	if (DeadTime > TrailLife)
 	{
 		Destroy();
 	}
