@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
-#include "FormationLab.h"
+#include "FormationChoice.h"
 #include "FormationPawn.generated.h"
 
 class UStaticMeshComponent;
@@ -17,6 +17,10 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	void Restart();
 	formation::Course Course{900000};
+	formation::survey::Exercise Survey;
+	bool bChoice = false;
+	int32 Selector = 2;
+	bool Finished() const { return bChoice ? Survey.done(Course) : Course.done(); }
 	unsigned Seed = 900000;
 	int32 ModeIndex = 0;
 	bool bStress = false, bFrozen = false;

@@ -141,6 +141,23 @@ bool FFormationTest::RunTest(const FString&)
 	TestFalse("course has no carrier", bool(TActorIterator<ACarrier>(Lab->GetWorld())));
 	TestFalse("course has no combat drones", bool(TActorIterator<ADrone>(Lab->GetWorld())));
 	Lab->Restart();
+	if (Lab->bChoice)
+	{
+		Until(this,TEXT("survey final leg"),90,[Lab] { return Lab->Course.time() >= 36; });
+		Shot(TEXT("formation_survey"));
+		Until(this,TEXT("survey complete"),20,[Lab] { return Lab->Finished(); });
+		Do([this,Lab]
+		{
+			TestEqual("three acknowledged assignments",Lab->Survey.requests,3);
+			TestTrue("no pair contact",Lab->Course.stats.gap>2*formation::Radius);
+			if (Lab->Seed==90000 && !Lab->bStress)
+			{
+				TestTrue("sample course passed",Lab->Survey.pass(Lab->Course));
+				for (int Count : Lab->Survey.counts) { TestEqual("sample shape used once",Count,1); }
+			}
+		});
+		return true;
+	}
 	Until(this,TEXT("first obstacle"),60,[Lab] { return Lab->Course.time() >= 10.5; });
 	Shot(TEXT("formation_course"));
 	if (Lab->ObservationMode() == formation::Mode::Outage)

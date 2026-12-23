@@ -163,26 +163,46 @@ void ASkyHUD::DrawHUD()
 		const float S = Canvas->ClipY / 1080;
 		const auto& C = Lab->Course;
 		const FLinearColor Mint(.12f,1,.78f), Amber(1,.65f,.12f), White = FLinearColor::White;
-		const TCHAR* Modes[] = {TEXT("협동"), TEXT("단독 관측"), TEXT("경고 공유 차단"), TEXT("주변 입력 차단"),
-			TEXT("새 정책 · 단절"),TEXT("기존 · 단절"),TEXT("새 정책 · 정상"),TEXT("새 정책 · 경고 차단"),TEXT("새 정책 · 전체 차단")};
-		const auto Mode = Lab->ObservationMode();
-		const TCHAR* Phase = C.done() ? (C.stats.passed(Mode) ? TEXT("통과") : TEXT("실패")) :
-			C.tick >= formation::Exit ? (C.stats.reformed ? TEXT("3대 재편성 완료") : TEXT("1대 이탈 · 재편성")) :
-			C.time() < 4 ? TEXT("V 대형 합류") : C.time() < 17 ? TEXT("첫 장애물") : C.time() < 26 ? TEXT("선회") : TEXT("두 번째 장애물");
-		DrawRect(FLinearColor(.005f,.025f,.06f,.84f),30*S,30*S,655*S,168*S);
-		Label(FString::Printf(TEXT("FORMATION    /    %s    ·    %s   #%u"),Modes[Lab->ModeIndex],Lab->bStress ? TEXT("확장") : TEXT("기본"),Lab->Seed),50*S,43*S,18,Mint);
-		Label(FString::Printf(TEXT("%s    %.1f / 58 s %s"),Phase,C.time(),Lab->bFrozen ? TEXT(" Ⅱ") : TEXT("")),50*S,78*S,25,White);
-		Label(FString::Printf(TEXT("대형 오차 %.1f m    최소 간격 %.1f m"),C.error,C.tick ? C.stats.gap : 0.),50*S,122*S,17,White);
-		Label(FString::Printf(TEXT("장애물 최소 여유 %.1f m"),C.tick ? C.stats.clear : 0.),50*S,151*S,17,C.stats.clear < 0 ? Amber : White);
-		DrawRect(Mint,30*S,196*S,float(655*C.time()/58)*S,3*S);
-		if (Mode == formation::Mode::Outage)
+		if (Lab->bChoice)
 		{
-			const FString Link = C.offline() ? FString::Printf(TEXT("통신 단절  ·  %.1f초 후 복구"),(C.onlineAt-C.tick)*formation::Dt) :
-				C.tick < C.onlineAt ? FString::Printf(TEXT("통신 정상  ·  %.1f초에 단절"),C.offlineAt*formation::Dt) :
-				C.stats.rejoined ? FString::Printf(TEXT("통신 복구  ·  %.2f초 만에 재합류"),C.stats.rejoin) :
-				C.tick >= formation::Exit ? TEXT("통신 복구  ·  재합류 실패") : TEXT("통신 복구  ·  재합류 중");
-			DrawRect(FLinearColor(.005f,.025f,.06f,.84f),30*S,200*S,655*S,44*S);
-			Label(Link,50*S,208*S,18,C.offline() ? Amber : Mint);
+			const auto& X = Lab->Survey;
+			const auto& Z = X.zones[X.leg];
+			const TCHAR* Names[] = {TEXT("A 규칙"),TEXT("B 무작위 초기화"),TEXT("C 모방 후 강화학습")};
+			const TCHAR* Shapes[] = {TEXT("V자"),TEXT("일렬"),TEXT("횡렬")};
+			const TCHAR* Phase = Lab->Finished() ? (X.pass(C) ? TEXT("통과") : TEXT("미통과")) :
+				X.requests<=X.leg ? TEXT("응답 대기") : C.tick-X.changedAt < formation::survey::Transition ? TEXT("자리 이동") :
+				C.tick-X.leg*formation::survey::Leg > 10*formation::Hz ? TEXT("측정 중") : TEXT("대형 유지");
+			DrawRect(FLinearColor(.005f,.025f,.06f,.86f),30*S,30*S,625*S,202*S);
+			Label(FString::Printf(TEXT("SURVEY   /   %s   ·   %s   #%u"),Names[Lab->Selector],Lab->bStress ? TEXT("확장") : TEXT("기본"),Lab->Seed),50*S,43*S,18,Mint);
+			Label(FString::Printf(TEXT("%d구간   %s   ·   %s     %.1f / 39 s%s"),X.leg+1,Shapes[X.shape],Phase,C.time(),Lab->bFrozen ? TEXT(" Ⅱ") : TEXT("")),50*S,78*S,23,White);
+			Label(FString::Printf(TEXT("비행 구역 폭 %.0f m    목표 관측 폭 %.0f m"),Z.width,Z.span),50*S,122*S,17,White);
+			Label(FString::Printf(TEXT("대형 오차 %.1f m    최소 간격 %.1f m"),C.error,C.tick ? C.stats.gap : 0.),50*S,151*S,17,White);
+			Label(FString::Printf(TEXT("통과 구간 %d / 3    최대 경계 초과 %.1f m"),X.valid,X.worst),50*S,181*S,17,X.worst>0 ? Amber : Mint);
+			DrawRect(Mint,30*S,229*S,float(625*C.tick)/formation::survey::Finish*S,3*S);
+		}
+		else
+		{
+			const TCHAR* Modes[] = {TEXT("협동"), TEXT("단독 관측"), TEXT("경고 공유 차단"), TEXT("주변 입력 차단"),
+				TEXT("새 정책 · 단절"),TEXT("기존 · 단절"),TEXT("새 정책 · 정상"),TEXT("새 정책 · 경고 차단"),TEXT("새 정책 · 전체 차단")};
+			const auto Mode = Lab->ObservationMode();
+			const TCHAR* Phase = C.done() ? (C.stats.passed(Mode) ? TEXT("통과") : TEXT("실패")) :
+				C.tick >= formation::Exit ? (C.stats.reformed ? TEXT("3대 재편성 완료") : TEXT("1대 이탈 · 재편성")) :
+				C.time() < 4 ? TEXT("V 대형 합류") : C.time() < 17 ? TEXT("첫 장애물") : C.time() < 26 ? TEXT("선회") : TEXT("두 번째 장애물");
+			DrawRect(FLinearColor(.005f,.025f,.06f,.84f),30*S,30*S,655*S,168*S);
+			Label(FString::Printf(TEXT("FORMATION    /    %s    ·    %s   #%u"),Modes[Lab->ModeIndex],Lab->bStress ? TEXT("확장") : TEXT("기본"),Lab->Seed),50*S,43*S,18,Mint);
+			Label(FString::Printf(TEXT("%s    %.1f / 58 s %s"),Phase,C.time(),Lab->bFrozen ? TEXT(" Ⅱ") : TEXT("")),50*S,78*S,25,White);
+			Label(FString::Printf(TEXT("대형 오차 %.1f m    최소 간격 %.1f m"),C.error,C.tick ? C.stats.gap : 0.),50*S,122*S,17,White);
+			Label(FString::Printf(TEXT("장애물 최소 여유 %.1f m"),C.tick ? C.stats.clear : 0.),50*S,151*S,17,C.stats.clear < 0 ? Amber : White);
+			DrawRect(Mint,30*S,196*S,float(655*C.time()/58)*S,3*S);
+			if (Mode == formation::Mode::Outage)
+			{
+				const FString Link = C.offline() ? FString::Printf(TEXT("통신 단절  ·  %.1f초 후 복구"),(C.onlineAt-C.tick)*formation::Dt) :
+					C.tick < C.onlineAt ? FString::Printf(TEXT("통신 정상  ·  %.1f초에 단절"),C.offlineAt*formation::Dt) :
+					C.stats.rejoined ? FString::Printf(TEXT("통신 복구  ·  %.2f초 만에 재합류"),C.stats.rejoin) :
+					C.tick >= formation::Exit ? TEXT("통신 복구  ·  재합류 실패") : TEXT("통신 복구  ·  재합류 중");
+				DrawRect(FLinearColor(.005f,.025f,.06f,.84f),30*S,200*S,655*S,44*S);
+				Label(Link,50*S,208*S,18,C.offline() ? Amber : Mint);
+			}
 		}
 		for (int32 I=0; I<formation::Count; ++I)
 		{
@@ -197,7 +217,7 @@ void ASkyHUD::DrawHUD()
 			Label(FString::Printf(TEXT("%c"),'A'+I),V.X,V.Y-43*S,18,Ink,true);
 		}
 		DrawRect(FLinearColor(.005f,.025f,.06f,.8f),0,Canvas->ClipY-56*S,Canvas->ClipX,56*S);
-		Label(TEXT("1~4 기존 정책    5 새 정책 단절    6 기존 단절    7 정상    8 경고 차단    9 전체 차단    |    Space 정지    R 재시작    N 다음    H 난이도"),Canvas->ClipX/2,Canvas->ClipY-41*S,17,White,true);
+		Label(Lab->bChoice ? TEXT("1 규칙    2 무작위 초기화    3 모방 후 강화학습    |    Space 정지    R 재시작    N 다음    H 난이도") : TEXT("1~4 기존 정책    5 새 정책 단절    6 기존 단절    7 정상    8 경고 차단    9 전체 차단    |    Space 정지    R 재시작    N 다음    H 난이도"),Canvas->ClipX/2,Canvas->ClipY-41*S,17,White,true);
 		return;
 	}
 	const ACarrier* Ship = Cast<ACarrier>(GetOwningPawn());

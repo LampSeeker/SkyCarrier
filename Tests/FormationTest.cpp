@@ -1,8 +1,53 @@
 #include "../Source/SkyCarrier/FormationPolicy.h"
+#include "../Source/SkyCarrier/FormationChoice.h"
 #include <cassert>
 #include <cstdio>
 
 using namespace formation;
+
+static void checkChoices()
+{
+	using namespace formation::survey;
+	constexpr Weights b = {
+#include "policies/choice/B.txt"
+	};
+	constexpr Weights c = {
+#include "policies/choice/C.txt"
+	};
+	assert(clearance({-50,0,0},{50,0,0}) == 0);
+	for (const Weights* model : std::array<const Weights*,3>{nullptr,&b,&c})
+	{
+		Course course(90000);
+		Exercise x;
+		x.reset(course,90000,false);
+		assert(!x.ready(course));
+		x.accept(course,x.options(course).front());
+		assert(x.requests==0);
+		while (!x.done(course))
+		{
+			if (x.ready(course))
+			{
+				const auto candidates=x.options(course);
+				assert(!candidates.empty());
+				for (const auto& o:candidates)
+				{
+					auto sorted=o.order;
+					std::sort(sorted.begin(),sorted.end());
+					for (int i=0;i<Count;++i)
+					{
+						assert(sorted[i]==i);
+						for (int j=0;j<i;++j)
+							assert(clearance(x.target[i]-x.target[j],o.points[i]-o.points[j])>=36);
+					}
+				}
+				x.accept(course,candidates[x.choose(candidates,model)]);
+			}
+			x.advance(course);
+		}
+		assert(x.requests==3 && x.pass(course));
+		for (int count:x.counts) { assert(count==1); }
+	}
+}
 
 static Summary run(unsigned seed, bool stress, const Policy& policy, Mode mode)
 {
@@ -32,6 +77,7 @@ static Summary run(unsigned seed, bool stress, const Policy& policy, Mode mode)
 
 int main()
 {
+	checkChoices();
 	const auto& shared = trained(Mode::Shared);
 	const auto& solo = trained(Mode::Solo);
 	const auto& resilient = trained(Mode::Outage);
