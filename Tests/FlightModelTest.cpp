@@ -152,6 +152,17 @@ int main(int argc, char** argv)
 		check("and falls, m", 5200 - m.position.z, 300, 5200);
 		check("numbers stay numbers", std::isfinite(m.position.x + m.velocity.z + m.rates.x), 1, 1);
 	}
+	std::puts("gusts and wrong instruments");
+	{
+		FlightModel m = start(), misled = start();
+		m.computer = false;
+		m.windSpin = { 1 * Deg, 0, 0 };
+		fly(m, 5, {});
+		check("a rolling gust takes the wing along, deg", -m.bank() / Deg, 0.5, 5.5);
+		misled.errors.bank = 2 * Deg;
+		fly(misled, 60, {});
+		check("a horizon 2 deg off flies 2 deg off", misled.bank() / Deg, -2.5, -1.5);
+	}
 	std::puts("numerics");
 	{
 		const Command c{ 20 * Deg, 2 * Deg, 0.7 };

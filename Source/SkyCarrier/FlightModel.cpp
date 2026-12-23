@@ -123,6 +123,7 @@ FlightModel::FlightModel(const Vec& start, double heading, double speed)
 		gravityCentre = gravityCentre + l.at * l.mass;
 		total += l.mass;
 	}
+	loading = mass / area;
 	gravityCentre = gravityCentre * (1 / total);
 	// Ballast fore and aft puts the balance point 4% of the mean chord ahead of the neutral point.
 	gravityCentre.x = neutral / area + 0.04 * chordSquared / area;
@@ -180,6 +181,7 @@ void FlightModel::tearOff(int side, double y)
 	velocity = velocity + attitude.rotate(cross(rates, shift));
 	gravityCentre = gravityCentre + shift;
 	mass = left;
+	if (knowsLoss) { loading = mass / area; }
 	setInertia();
 }
 
@@ -223,35 +225,36 @@ void FlightModel::advance(double seconds, const Command& command)
 
 void FlightModel::control(const Command& command)
 {
-	const double speed = std::max(airspeed(), 30.0);
+	const double speed = std::max(airspeed() + errors.airspeed, 30.0);
 	const double pressure = 0.5 * airDensity(position.z) * speed * speed;
-	const double phi = bank(), gamma = climb();
+	const double phi = bank() + errors.bank, gamma = climb() + errors.climb;
+	const Vec turning = rates + errors.rates;
 	// Gains shrink as dynamic pressure grows, because the surfaces bite harder.
 	const double schedule = std::clamp(8300 / pressure, 0.3, 3.0);
 
 	// Pitch: path angle -> load factor -> angle of attack -> elevator. The measured load factor trims out model error.
 	const double turn = limit(0.35 * (command.climb - gamma), 0.03);
 	const double wanted = (std::cos(gamma) + speed * turn / Gravity) / std::max(std::cos(phi), 0.5);
-	const double feed = wanted * mass * Gravity / (pressure * area * LiftSlope);
+	const double feed = wanted * loading * Gravity / (pressure * LiftSlope);
 	const double free = feed + alphaTrim;
 	const double target = std::clamp(free, -5 * Degree, alphaLimit);
 	if (free == target)
 	{
-		alphaTrim = limit(alphaTrim + 0.04 * (wanted - load) * Step, 6 * Degree);
+		alphaTrim = limit(alphaTrim + 0.04 * (wanted - load - errors.load) * Step, 6 * Degree);
 	}
-	const double pitchError = target - alpha();
-	const double pitchRate = -rates.y - Gravity / speed * std::sin(phi) * std::tan(limit(phi, 1.2));
+	const double pitchError = target - alpha() - errors.alpha;
+	const double pitchRate = -turning.y - Gravity / speed * std::sin(phi) * std::tan(limit(phi, 1.2));
 	elevatorTrim = limit(elevatorTrim + 0.5 * schedule * pitchError * Step, MaxFlap);
 	const double elevatorWanted = 1.8 * schedule * pitchError - 3.0 * schedule * pitchRate + elevatorTrim;
 
 	// Roll: bank angle -> roll rate -> aileron.
-	const double rollError = limit(0.35 * (command.bank - phi), 0.05) + rates.x;
+	const double rollError = limit(0.35 * (command.bank - phi), 0.05) + turning.x;
 	aileronTrim = limit(aileronTrim + 2.0 * schedule * rollError * Step, MaxFlap);
 	const double aileronWanted = 10 * schedule * rollError + aileronTrim;
 
 	// Yaw: hold sideslip at zero and turn at the rate the bank calls for.
-	const double beta = sideslip();
-	const double yawError = Gravity / speed * std::sin(phi) - rates.z;
+	const double beta = sideslip() + errors.sideslip;
+	const double yawError = Gravity / speed * std::sin(phi) - turning.z;
 	rudderTrim = limit(rudderTrim + 0.1 * beta * Step, 1);
 	const double rudderWanted = 6 * beta + 60 * yawError + rudderTrim;
 
@@ -275,7 +278,7 @@ void FlightModel::step(const Command& command)
 	for (const Panel& p : panels)
 	{
 		// Each strip sees its own wind: a rolling or yawing ship loads its two wings differently.
-		const Vec local = air + cross(rates, p.at);
+		const Vec local = air + cross(rates - windSpin, p.at);
 		const double u = dot(local, p.chordAxis), w = dot(local, p.normal), speed = std::hypot(u, w);
 		if (speed < 1)
 		{

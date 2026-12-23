@@ -39,6 +39,13 @@ struct Command
 	double throttle = 0.4;
 };
 
+/** What the flight computer's instruments add to the truth. */
+struct Errors
+{
+	double airspeed = 0, bank = 0, climb = 0, alpha = 0, sideslip = 0, load = 0;
+	Vec rates;
+};
+
 class FlightModel
 {
 public:
@@ -72,6 +79,7 @@ public:
 	double loadFactor() const { return load; }
 	double enginePower(int engine) const { return power[engine]; } // 0 to 1
 	double wingArea() const { return area; }
+	double elevatorAngle() const { return elevator; }
 
 	static double airDensity(double altitude);
 
@@ -80,6 +88,9 @@ public:
 	Quat attitude;
 	Vec rates; // body
 	Vec wind;
+	Vec windSpin; // body, a gust that differs along the wing, as the turn rate it feels like
+	Errors errors;
+	bool knowsLoss = true; // the flight computer learns the weight and wing left after tearOff
 	bool engineRunning[Engines] = { true, true, true, true, true, true, true, true };
 	bool computer = true; // the flight computer. Without it the flaps stay where they are
 	double alphaLimit; // the flight computer refuses to exceed this, raise it to allow a stall
@@ -108,6 +119,7 @@ private:
 	bool engineThere[Engines] = { true, true, true, true, true, true, true, true };
 	Vec gravityCentre, inertia;
 	double area = 0;
+	double loading = 0; // kg per m2 the flight computer reckons with
 	double power[Engines];
 	double elevator = 0, aileron = 0, rudder = 0; // trailing edge up, roll right, yaw right
 	double alphaTrim = 0, elevatorTrim = 0, aileronTrim = 0, rudderTrim = 0;
