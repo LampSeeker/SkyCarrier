@@ -1,0 +1,34 @@
+gradient error 0.0012
+rules      800 raids: won 0.871 +-0.012, hull 51, left 23.4 | mass 0.88 feint 0.82 pincer 0.89 flank 0.90
+a few     round   1,   21 s: 39607 decisions, won 0.20 score 0.366 | rules 0.77 press 0.11 flank 0.11 free 0.01 support 0.00 evade 0.00
+a few     round   5,   23 s: 42539 decisions, won 0.23 score 0.450 | rules 0.66 press 0.17 flank 0.16 free 0.01 support 0.00 evade 0.00
+a few     round  10,   26 s: 35955 decisions, won 0.21 score 0.439 | rules 0.50 press 0.33 flank 0.15 free 0.02 support 0.00 evade 0.00
+a few     round  15,   29 s: 43713 decisions, won 0.33 score 0.645 | rules 0.31 press 0.52 flank 0.16 free 0.01 support 0.00 evade 0.00
+a few     round  20,   32 s: 40383 decisions, won 0.30 score 0.626 | rules 0.21 press 0.63 flank 0.15 free 0.00 support 0.00 evade 0.00
+a few     round  25,   35 s: 37633 decisions, won 0.29 score 0.580 | rules 0.22 press 0.61 flank 0.17 free 0.00 support 0.00 evade 0.00
+a few     round  30,   38 s: 41892 decisions, won 0.33 score 0.660 | rules 0.21 press 0.60 flank 0.18 free 0.00 support 0.01 evade 0.00
+wings     round  35,   43 s: 95968 decisions, won 0.81 score 1.329 | rules 0.20 press 0.58 flank 0.17 free 0.01 support 0.04 evade 0.00
+wings     round  40,   50 s: 95416 decisions, won 0.79 score 1.246 | rules 0.21 press 0.57 flank 0.16 free 0.01 support 0.05 evade 0.00
+wings     round  45,   58 s: 89133 decisions, won 0.74 score 1.201 | rules 0.19 press 0.59 flank 0.14 free 0.01 support 0.06 evade 0.00
+wings     round  50,   65 s: 84961 decisions, won 0.75 score 1.234 | rules 0.20 press 0.58 flank 0.15 free 0.02 support 0.05 evade 0.00
+wings     round  55,   71 s: 91871 decisions, won 0.77 score 1.242 | rules 0.22 press 0.56 flank 0.13 free 0.01 support 0.07 evade 0.00
+wings     round  60,   78 s: 78246 decisions, won 0.75 score 1.247 | rules 0.24 press 0.60 flank 0.09 free 0.01 support 0.05 evade 0.00
+wings     round  65,   84 s: 81838 decisions, won 0.74 score 1.173 | rules 0.20 press 0.60 flank 0.11 free 0.01 support 0.06 evade 0.00
+full raid round  70,   92 s: 95261 decisions, won 0.90 score 1.310 | rules 0.23 press 0.52 flank 0.12 free 0.02 support 0.12 evade 0.00
+  check    192 raids: won 1.000 +--nan(ind), hull 89, left 29.2 | mass 1.00 feint 1.00 pincer 1.00 flank 1.00
+full raid round  75,  104 s: 107094 decisions, won 0.93 score 1.375 | rules 0.20 press 0.52 flank 0.12 free 0.02 support 0.13 evade 0.00
+full raid round  80,  112 s: 113688 decisions, won 0.93 score 1.338 | rules 0.26 press 0.46 flank 0.11 free 0.03 support 0.14 evade 0.00
+  check    192 raids: won 1.000 +--nan(ind), hull 89, left 29.0 | mass 1.00 feint 1.00 pincer 1.00 flank 1.00
+full raid round  85,  127 s: 107604 decisions, won 0.93 score 1.359 | rules 0.22 press 0.46 flank 0.13 free 0.03 support 0.16 evade 0.00
+full raid round  90,  136 s: 101461 decisions, won 0.98 score 1.405 | rules 0.23 press 0.47 flank 0.13 free 0.03 support 0.13 evade 0.00
+  check    192 raids: won 1.000 +--nan(ind), hull 89, left 29.5 | mass 1.00 feint 1.00 pincer 1.00 flank 1.00
+full raid round  95,  148 s: 98509 decisions, won 0.86 score 1.259 | rules 0.26 press 0.44 flank 0.12 free 0.05 support 0.13 evade 0.00
+full raid round 100,  156 s: 108406 decisions, won 0.93 score 1.352 | rules 0.29 press 0.43 flank 0.11 free 0.05 support 0.13 evade 0.00
+  check    192 raids: won 1.000 +--nan(ind), hull 89, left 29.2 | mass 1.00 feint 1.00 pincer 1.00 flank 1.00
+full raid round 105,  168 s: 96890 decisions, won 0.86 score 1.229 | rules 0.27 press 0.47 flank 0.10 free 0.04 support 0.12 evade 0.00
+full raid round 110,  176 s: 98866 decisions, won 0.86 score 1.271 | rules 0.27 press 0.44 flank 0.10 free 0.06 support 0.13 evade 0.00
+  check    192 raids: won 0.995 +-0.005, hull 89, left 29.5 | mass 0.98 feint 1.00 pincer 1.00 flank 1.00
+full raid round 115,  188 s: 102191 decisions, won 0.93 score 1.309 | rules 0.23 press 0.49 flank 0.09 free 0.04 support 0.15 evade 0.00
+full raid round 120,  197 s: 99159 decisions, won 0.90 score 1.347 | rules 0.21 press 0.45 flank 0.11 free 0.07 support 0.15 evade 0.00
+  check    192 raids: won 1.000 +--nan(ind), hull 88, left 29.1 | mass 1.00 feint 1.00 pincer 1.00 flank 1.00
+learned    800 raids: won 0.995 +-0.002, hull 89, left 29.4 | mass 1.00 feint 1.00 pincer 1.00 flank 1.00

@@ -1,0 +1,13 @@
+SkyCarrier pilot 2026-12-23
+Tests\train_pilot.cmd
+1024 held-out episodes: velocity error (m/s) 153.8768 -> 149.7936, slew 1.9192 -> 2.1880, loss 154.1647 -> 150.1218
+
+Tests\train_team.cmd -compare 10
+Fixed commander with normal automatic reach, team-2026-12-23, seeds 950000..950009, cameras disabled.
+original   160 raids: won 0.963 +-0.015, hull 79, left 25.7 | mass 0.98 feint 0.98 pincer 0.90 flank 1.00
+pilot      160 raids: won 0.988 +-0.009, hull 84, left 25.9 | mass 1.00 feint 1.00 pincer 0.98 flank 0.98
+
+Unreal -game -NoEarth -LearnedStack -nullrhi -benchmark -fps=30
+SkyCarrier.Play.Battle: Success
+FORMED 24 of 24 on station when the pairs went out
+BATTLE hull 91, drones left 75, kills 8

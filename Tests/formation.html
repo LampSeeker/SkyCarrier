@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SkyCarrier · 편대 비행 실험실</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a1622;color:#e6f1f8;font:15px/1.6 "Segoe UI","Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1160px;margin:auto;padding:32px}header,nav,.line{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}header{margin-bottom:18px}small{font-size:12px;font-weight:650;color:#51dfc1;letter-spacing:.17em}h1{margin:3px 0;font-size:29px}h2{font-size:18px;margin:0 0 6px}button,select{border:1px solid #3a5266;color:#e3f2fc;border-radius:6px;padding:7px 12px;background:#14283b;cursor:pointer;font:inherit}button:hover,select:hover{border-color:#56d6c3}.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}article,.controls{border:1px solid #2c4356;border-radius:14px;background:#102234;overflow:hidden}article .line{padding:14px 16px}canvas{width:100%;display:block;background:#0a1c2d}.stats{display:grid;grid-template-columns:repeat(3,1fr);padding:12px 16px;gap:8px;color:#9db7cb;font-size:12px}.stats strong{display:block;font-size:19px;color:white}b{color:#65e5ce}.controls{padding:16px;margin:16px 0}button#play{background:#65e5ce;color:#072136;font-weight:700;min-width:82px}input{flex:1;accent-color:#56dfc3;min-width:80px}nav{justify-content:flex-start;margin-top:12px;gap:8px}nav button{font-size:13px}p{color:#abc2d4;font-size:14px;margin:10px 0}section{margin-top:26px}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{font-size:14px;text-align:right;border-bottom:1px solid #294052;padding:10px}th{color:#a9bfd0}td:first-child,th:first-child{text-align:left}tr.selected{background:#103747;color:#72f1da}.scroll{overflow:auto}.warn{color:#ff9974}#clock{min-width:88px;text-align:center}#phase{color:#b2cbdc} @media(max-width:730px){.pair{grid-template-columns:1fr}main{padding:12px}h1{font-size:24px}.stats strong{font-size:16px}button,select{padding:5px 8px}article .line{padding:8px 12px}}
+</style>
+<main>
+<header><div><small>SKYCARRIER　/　FORMATION LAB</small><h1>통신이 끊긴 편대의 비행</h1><span id="phase"></span></div>
+<label>코스　<select id="level"><option value="normal">기본 조건</option><option value="stress">확장 조건</option></select></label></header>
+<div class="pair" id="panels"></div>
+<div class="controls">
+<div class="line"><button id="play">▶ 재생</button><span id="clock"></span><input type="range" id="slider" aria-label="비행 시간" min="0" max="580" value="341"><select id="speed" aria-label="재생 속도"><option value=".5">0.5×</option><option selected value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
+<nav><button data-t="0">시작</button><button data-t="109">첫 장애물</button><button data-t="215">선회</button><button id="drop">통신 단절</button><button data-t="341">두 번째 장애물</button><button id="restore">통신 복구</button><button data-t="410">한 대 이탈</button><button data-t="480">재편성</button><button data-t="580">종료</button></nav>
+</div>
+<p>같은 코스의 10Hz 기록을 위에서 내려다본 화면입니다. 위쪽이 기준 진행 방향입니다. 흰 십자는 대형의 목표 위치, 주황색 원은 장애물, 점선은 기체 반경을 포함한 경계입니다. 주황색 기체는 자기 경로에서 장애물을 감지했습니다.</p>
+<p>일시 단절 실험에서는 통신이 돌아온 후 대형 오차가 1초 연속 10m 미만이면 재합류로 기록합니다. 재합류와 접촉 여부는 별개로 측정합니다.</p>
+<section><h2>별도 평가 · 조건별 512회</h2><div class="scroll"><table><thead><tr><th>정책과 통신 상태</th><th>통과</th><th>장애물 접촉</th><th>재합류</th><th>대형 오차</th><th>경로 오차</th><th>선회 오차</th><th>재편성</th></tr></thead><tbody id="results"></tbody></table></div>
+<p>대형 오차는 기체 쌍의 실제 상대 위치와 목표 상대 위치 간 거리입니다. 경로 오차는 각자 맡은 목표 지점까지의 거리입니다. 장애물을 함께 우회하면 대형 오차는 작아도 경로 오차가 커질 수 있습니다.</p>
+<p>41초에 안쪽 기체 하나가 빠지고 후방 기체가 빈자리를 맡습니다. 남은 세 대가 목표 지점 25m 안에 연속 2초 머무르면 재편성에 성공합니다. 접촉 여부는 경로에서 계산하고 접촉 뒤에도 측정을 계속합니다.</p>
+<p>추가 학습 전 정책은 기존 협동·단독 계수에 경고 기억과 회피 방향 유지 규칙을 적용한 초기 상태입니다. 단독 관측은 다른 기체의 정보를 받지 않고 별도로 학습했습니다. 경고 차단과 주변 입력 차단은 학습된 협동 정책의 특정 입력만 제거한 실험입니다. 두 경우 모두 기준 경로와 재배정된 대형 위치는 유지합니다.</p></section>
+</main>
+<script>
+const data=/*DATA*/, $=id=>document.getElementById(id);
+const names={outage:'새 정책 · 일시 단절',outage_old:'기존 · 일시 단절',outage_init:'추가 학습 전 · 일시 단절',resilient:'새 정책 · 정상',shared:'기존 · 정상',resilient_no_broadcast:'새 정책 · 경고 차단',no_broadcast:'기존 · 경고 차단',resilient_masked:'새 정책 · 전체 차단',masked:'기존 · 전체 차단',independent:'단독 관측',reference:'고정 위치 추종'};
+const sample=data['normal-outage'].frames;
+const drop=sample.findIndex(f=>f[4]), restore=sample.findIndex((f,i)=>i>drop&&!f[4]);
+$('drop').dataset.t=drop;$('restore').dataset.t=restore;$('slider').value=341;
+for(let n=0;n<2;n++){
+ $('panels').insertAdjacentHTML('beforeend','<article><div class="line"><select id="arm'+n+'" aria-label="비교 정책 '+(n+1)+'">'+Object.keys(names).map(k=>'<option value="'+k+'">'+names[k]+'</option>').join('')+'</select><b id="state'+n+'"></b></div><canvas id="view'+n+'" width="1080" height="700"></canvas><div class="stats" id="stats'+n+'"></div></article>');
+ $('arm'+n).value=n?'outage_old':'outage';
+}
+function panel(n,t){
+ const entry=data[$('level').value+'-'+$('arm'+n).value], [error,clear,gap,planes,offline,rejoined]=entry.frames[t];
+ const cv=$('view'+n), c=cv.getContext('2d'); c.setTransform(2,0,0,2,0,0);c.clearRect(0,0,540,350);
+ const leader=planes[0],wing=planes[2]||planes[1];
+ const yaw=Math.atan2(wing[3]-leader[3],wing[2]-leader[2])-Math.atan2(planes[2]?78:-78,-92);
+ const k=.78,CS=Math.cos(yaw),SN=Math.sin(yaw);
+ function xy(x,y){x-=leader[2];y-=leader[3];return [270+k*(y*CS-x*SN),104-k*(x*CS+y*SN)]}
+ function line(a,b,color,width=1){c.beginPath();c.moveTo(...a);c.lineTo(...b);c.lineWidth=width;c.strokeStyle=color;c.stroke()}
+ c.font='12px Segoe UI';c.fillStyle='#7fa5bd';
+ for(let x=12;x<540;x+=39)line([x,0],[x,350],'#15324a');
+ for(let y=18;y<350;y+=39)line([0,y],[540,y],'#15324a');
+ c.setLineDash([3,6]);line([270,0],[270,350],'#50718a');c.setLineDash([]);
+ for(const o of entry.towers){const [x,y]=xy(o[0],o[1]);c.fillStyle='#663935';c.strokeStyle='#ff8556';c.beginPath();c.arc(x,y,o[2]*k,0,7);c.fill();c.stroke();c.setLineDash([4,4]);c.beginPath();c.arc(x,y,(o[2]+6)*k,0,7);c.stroke();c.setLineDash([])}
+ planes.forEach((p,i)=>{if(!p)return;
+  const [x,y]=xy(p[0],p[1]), [tx,ty]=xy(p[2],p[3]);
+  const color=Math.abs(p[5])>.001?'#ffad73':['#6cf3d5','#75baff','#ceafff','#f4d270'][i];
+  for(let j=Math.max(1,t-15);j<=t;j++){const old=entry.frames[j-1][3][i],next=entry.frames[j][3][i];if(old&&next)line(xy(...old),xy(...next),color+'80',1.6)}
+  line([x,y],[tx,ty],'#e9f5ff60');line([tx-5,ty],[tx+5,ty],'white');line([tx,ty-5],[tx,ty+5],'white');
+  c.save();c.translate(x,y);c.rotate(p[4]-yaw);c.fillStyle=color;c.beginPath();c.moveTo(0,-13);for(const point of [[3,-4],[12,3],[12,6],[3,4],[3,8],[5,11],[0,9],[-5,11],[-3,8],[-3,4],[-12,6],[-12,3],[-3,-4]])c.lineTo(...point);c.fill();c.restore();
+  c.fillStyle=color;c.font='bold 13px Segoe UI';c.fillText('ABCD'[i],x+14,y-8)
+ });
+ line([18,322],[57,322],'#a7c0d2',2);c.fillStyle='#b7cddd';c.font='12px Segoe UI';c.fillText('50 m',22,339);
+ const state=$('state'+n);state.className=clear<=0||gap<=12||offline?'warn':'';
+ const status=entry.row.rejoined !== '' ? (offline?'통신 단절':rejoined?'재합류 완료':t>=restore?'복구 · 재합류 중':'통신 정상') : planes.filter(Boolean).length+'대 비행 중';
+ state.textContent=clear<=0?'장애물 접촉':gap<=12?'기체 접촉':t===580?'종료':status;
+ $('stats'+n).innerHTML=['현재 대형 오차','최소 장애물 여유','최소 기체 간격'].map((s,i)=>'<div>'+s+'<strong>'+(!t?'—':[error,clear,gap][i].toFixed(1)+' m')+'</strong></div>').join('');
+}
+function draw(){
+ let t=+$('slider').value;$('clock').textContent=(t/10).toFixed(1)+' / 58 s';$('phase').textContent='시드 900000　·　'+(t<40?'대형 합류':t<170?'첫 장애물 통과 구간':t<260?'선회':t<410?'두 번째 장애물 통과 구간':t<480?'3대 재편성 구간':'최종 구간');
+ panel(0,t);panel(1,t);
+}
+function update(){
+ $('results').innerHTML=Object.keys(names).map(key=>{let r=data[$('level').value+'-'+key].row;return '<tr class="'+([$('arm0').value,$('arm1').value].includes(key)?'selected':'')+'"><td>'+names[key]+'</td><td>'+r.pass+' / '+r.n+'</td><td>'+r.obstacle_hits+'회</td><td>'+(r.rejoin_s?(+r.rejoin_s).toFixed(2)+' s':'—')+'</td>'+['shape_m','route_m','turn_m','recovery_s'].map((x,i)=>'<td>'+(+r[x]).toFixed(2)+(i===3?' s':' m')+'</td>').join('')+'</tr>'}).join('');draw()
+}
+let running=false,now=0,prev=0;
+function stop(){running=false;$('play').textContent='▶ 재생'}
+function frame(stamp){if(!running)return;now+=Math.min(200,stamp-prev)/100*Number($('speed').value);prev=stamp;$('slider').value=Math.floor(now);draw();if(now>=580)stop();else requestAnimationFrame(frame)}
+$('play').onclick=()=>{if(running){stop();return}now=+$('slider').value%580;prev=performance.now();running=true;$('play').textContent='Ⅱ 정지';requestAnimationFrame(frame)};
+$('slider').oninput=()=>{stop();draw()};document.querySelectorAll('[data-t]').forEach(btn=>btn.onclick=()=>{stop();$('slider').value=btn.dataset.t;draw()});
+for(const id of ['arm0','arm1','level'])$(id).onchange=update;update()
+</script></html>

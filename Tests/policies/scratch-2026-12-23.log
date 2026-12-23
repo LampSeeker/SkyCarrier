@@ -1,0 +1,125 @@
+Tests\train_team.cmd 30 10 -scratch
+random flight validation 1.436698
+flight   25 train 0.275595 validation 0.732403 best 0.732403
+flight   50 train 0.234344 validation 0.547310 best 0.547310
+flight   75 train 0.230188 validation 0.484537 best 0.484537
+flight  100 train 0.256817 validation 0.471769 best 0.471769
+flight  125 train 0.267852 validation 0.457119 best 0.457119
+flight  150 train 0.274890 validation 0.448036 best 0.448036
+flight  175 train 0.300636 validation 0.445248 best 0.445248
+flight  200 train 0.317524 validation 0.439445 best 0.439445
+flight  225 train 0.313030 validation 0.435734 best 0.435734
+flight  250 train 0.334668 validation 0.429848 best 0.429848
+flight  275 train 0.336442 validation 0.427129 best 0.427129
+flight  300 train 0.374511 validation 0.423505 best 0.423505
+flight  325 train 0.389436 validation 0.421541 best 0.421541
+flight  350 train 0.354772 validation 0.415038 best 0.415038
+flight  375 train 0.374796 validation 0.408735 best 0.408735
+flight  400 train 0.387853 validation 0.404176 best 0.404176
+flight  425 train 0.402363 validation 0.397469 best 0.397469
+flight  450 train 0.419750 validation 0.394877 best 0.394877
+flight  475 train 0.419110 validation 0.403874 best 0.394877
+flight  500 train 0.441816 validation 0.396086 best 0.394877
+flight  525 train 0.403200 validation 0.393431 best 0.393431
+flight  550 train 0.422216 validation 0.392947 best 0.392947
+flight  575 train 0.416843 validation 0.393103 best 0.392947
+flight  600 train 0.432507 validation 0.392647 best 0.392647
+flight  625 train 0.455449 validation 0.393718 best 0.392647
+flight  650 train 0.426052 validation 0.390998 best 0.390998
+flight  675 train 0.432056 validation 0.390963 best 0.390963
+flight  700 train 0.414204 validation 0.393234 best 0.390963
+flight  725 train 0.415847 validation 0.392352 best 0.390963
+flight  750 train 0.406436 validation 0.391518 best 0.390963
+flight  775 train 0.438990 validation 0.390467 best 0.390467
+flight  800 train 0.400214 validation 0.388568 best 0.388568
+flight  825 train 0.454181 validation 0.388463 best 0.388463
+flight  850 train 0.450752 validation 0.389050 best 0.388463
+flight  875 train 0.422317 validation 0.387520 best 0.387520
+flight  900 train 0.422015 validation 0.389701 best 0.387520
+flight  925 train 0.434190 validation 0.387704 best 0.387520
+flight  950 train 0.444159 validation 0.387892 best 0.387520
+flight  975 train 0.448034 validation 0.387475 best 0.387475
+flight 1000 train 0.444401 validation 0.387259 best 0.387259
+pre-joint validation loss 0.279390
+joint   1 mean loss 0.439329
+joint   2 mean loss 0.647433
+joint   3 mean loss 0.477376
+joint   4 mean loss 0.488132
+joint   5 mean loss 0.439263
+joint   6 mean loss 0.472806
+joint   7 mean loss 0.328049
+joint   8 mean loss 0.281205
+joint   9 mean loss 0.276138
+joint  10 mean loss 0.171694 validation 0.173451
+joint  11 mean loss 0.179397
+joint  12 mean loss 0.206927
+joint  13 mean loss 0.213558
+joint  14 mean loss 0.196755
+joint  15 mean loss 0.192911
+joint  16 mean loss 0.220345
+joint  17 mean loss 0.170208
+joint  18 mean loss 0.200272
+joint  19 mean loss 0.298571
+joint  20 mean loss 0.177949 validation 0.174781
+joint  21 mean loss 0.213343
+joint  22 mean loss 0.193543
+joint  23 mean loss 0.145342
+joint  24 mean loss 0.156714
+joint  25 mean loss 0.192862
+joint  26 mean loss 0.171680
+joint  27 mean loss 0.187149
+joint  28 mean loss 0.168084
+joint  29 mean loss 0.191413
+joint  30 mean loss 0.163419 validation 0.183136
+selected round 10, loss 0.173451, weight changes 0.460825 0.966910 0.004767
+random 1024 flights: error 212.4436 slew 6.2224
+random -90 degree turn, velocity error after 20 s 266.0069
+random +90 degree turn, velocity error after 20 s 264.1798
+flight 1024 flights: error 151.4372 slew 3.5874
+flight -90 degree turn, velocity error after 20 s 4.9828
+flight +90 degree turn, velocity error after 20 s 5.7550
+unified 1024 flights: error 151.4247 slew 3.5965
+unified -90 degree turn, velocity error after 20 s 4.1821
+unified +90 degree turn, velocity error after 20 s 5.6929
+flight 160 raids: loss 0.284065 won 142 hull 57.57 left 22.99
+unified 160 raids: loss 0.176509 won 157 hull 85.29 left 24.14
+
+Tests\train_team.cmd -compare-scratch 10
+JointStack 1024 flights: error 155.8204 slew 2.1533
+JointStack 160 raids: loss 0.184721 won 155 hull 83.14 left 25.88
+ScratchStack 1024 flights: error 154.1233 slew 3.5481
+ScratchStack 160 raids: loss 0.167630 won 159 hull 86.10 left 24.44
+
+Tests\run.cmd
+ALL PASSED
+ALL PASSED
+ALL PASSED
+ok   scratch policies installed                                     1.00  [1, 1]
+ok   scratch path uses default geometry                             1.00  [1, 1]
+ok   scratch command updated                                        1.00  [1, 1]
+ok   scratch team updated                                           1.00  [1, 1]
+ok   held-out tracking error vs random                              0.75  [0, 0.9]
+ok   scratch turn after 20 s, m/s                                   4.18  [0, 12]
+ok   scratch turn after 20 s, m/s                                   5.69  [0, 12]
+ok   one scalar, three gradient signs                               1.00  [1, 1]
+ALL PASSED
+
+Unreal -ScratchStack -NoEarth -nullrhi -benchmark -fps=30
+FORMED 24 of 24 on station when the pairs went out
+BATTLE hull 100, drones left 71, kills 8
+Test Completed. Result={Success} Name={Battle} Path={SkyCarrier.Play.Battle}
+**** TEST COMPLETE. EXIT CODE: 0 ****
+
+Unreal -ScratchStack -NoEarth -nullrhi -benchmark -fps=30
+FORMED 24 of 24 on station when the pairs went out
+BATTLE hull 100, drones left 76, kills 8
+Test Completed. Result={Success} Name={Battle} Path={SkyCarrier.Play.Battle}
+**** TEST COMPLETE. EXIT CODE: 0 ****
+
+Unreal -ScratchStack -NoEarth -nullrhi -benchmark -fps=120
+FORMED 24 of 24 on station when the pairs went out
+BATTLE hull 99, drones left 70, kills 8
+Test Completed. Result={Success} Name={Battle} Path={SkyCarrier.Play.Battle}
+**** TEST COMPLETE. EXIT CODE: 0 ****
+
+CesiumRuntime startup logged the pre-existing Semantic enum initialization error in each run.

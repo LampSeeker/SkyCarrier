@@ -1,0 +1,22 @@
+Train.cpp
+Battle.cpp
+Radar.cpp
+Commander.cpp
+Tactics.cpp
+TargetTracker.cpp
+FlightModel.cpp
+rules      800 raids: won 0.797 +-0.014, score 1.316 | mass 0.88 feint 0.62 pincer 0.83 flank 0.87
+one wing    round   5,   34 s: score 0.945 1.059 1.051 1.161, attacker picks 0.28 0.25 0.25 0.23
+one wing    round  10,   51 s: score 1.114 1.030 1.198 1.134, attacker picks 0.27 0.27 0.23 0.23
+one wing    round  15,   70 s: score 1.065 1.090 1.241 1.091, attacker picks 0.27 0.27 0.22 0.24
+a few wings round  20,  115 s: score 1.313 1.240 1.263 1.298, attacker picks 0.24 0.26 0.25 0.25
+a few wings round  25,  158 s: score 1.214 1.150 1.240 1.284, attacker picks 0.25 0.27 0.25 0.23
+a few wings round  30,  198 s: score 1.128 1.160 1.244 1.316, attacker picks 0.27 0.27 0.24 0.22
+full raid   round  35,  264 s: score 1.125 1.167 1.181 1.359, attacker picks 0.27 0.26 0.25 0.22
+full raid   round  40,  363 s: score 1.062 1.083 1.277 1.360, attacker picks 0.29 0.28 0.23 0.20
+full raid   round  45,  457 s: score 1.186 1.095 1.291 1.428, attacker picks 0.28 0.30 0.23 0.19
+full raid   round  50,  572 s: score 1.221 1.041 1.313 1.345, attacker picks 0.27 0.33 0.21 0.19
+full raid   round  55,  686 s: score 1.158 1.102 1.358 1.363, attacker picks 0.27 0.33 0.20 0.19
+full raid   round  60,  783 s: score 1.048 1.022 1.331 1.445, attacker picks 0.29 0.34 0.19 0.17
+learned    800 raids: won 0.871 +-0.012, score 1.412 | mass 0.88 feint 0.82 pincer 0.89 flank 0.90
+-1.142, -0.370, -0.166, -0.491, 0.166, 0.370, 0.909, 0.735, -0.011, 0.197, -0.499, -0.322, 0.630, 0.539, 1.839, 

@@ -1,0 +1,46 @@
+Tests\train_team.cmd 20 10 -joint
+round   1: 8544 team, 162080 motor steps | parameter changes from start ES 0.000000 MAPPO 0.035071 PPO 0.004948
+round   2: 8389 team, 161356 motor steps | parameter changes from start ES 0.013999 MAPPO 0.054909 PPO 0.007397
+round   3: 6968 team, 183808 motor steps | parameter changes from start ES 0.013999 MAPPO 0.066617 PPO 0.010566
+round   4: 6857 team, 151178 motor steps | parameter changes from start ES 0.017795 MAPPO 0.077897 PPO 0.011171
+round   5: 9351 team, 173608 motor steps | parameter changes from start ES 0.017789 MAPPO 0.085718 PPO 0.013088
+validation 32 raids: won 1.000 +-0.000, hull 86, left 27.0 | mass 1.00 feint 1.00 pincer 1.00 flank 1.00
+round   6: 25484 team, 161454 motor steps | parameter changes from start ES 0.022485 MAPPO 0.099100 PPO 0.015288
+round   7: 24478 team, 194784 motor steps | parameter changes from start ES 0.022485 MAPPO 0.122208 PPO 0.017070
+round   8: 24218 team, 189098 motor steps | parameter changes from start ES 0.022758 MAPPO 0.166346 PPO 0.018360
+round   9: 28295 team, 213622 motor steps | parameter changes from start ES 0.022747 MAPPO 0.171511 PPO 0.020348
+round  10: 21737 team, 178924 motor steps | parameter changes from start ES 0.030189 MAPPO 0.174488 PPO 0.021932
+validation 32 raids: won 0.969 +-0.031, hull 78, left 26.0 | mass 0.88 feint 1.00 pincer 1.00 flank 1.00
+round  11: 55548 team, 190058 motor steps | parameter changes from start ES 0.032142 MAPPO 0.213167 PPO 0.022901
+round  12: 62208 team, 161456 motor steps | parameter changes from start ES 0.033402 MAPPO 0.220922 PPO 0.024662
+round  13: 49364 team, 165744 motor steps | parameter changes from start ES 0.032805 MAPPO 0.254300 PPO 0.025904
+round  14: 47992 team, 172968 motor steps | parameter changes from start ES 0.036581 MAPPO 0.285801 PPO 0.027568
+round  15: 51042 team, 234568 motor steps | parameter changes from start ES 0.033930 MAPPO 0.282816 PPO 0.028884
+validation 32 raids: won 1.000 +-0.000, hull 81, left 25.8 | mass 1.00 feint 1.00 pincer 1.00 flank 1.00
+round  16: 58484 team, 182434 motor steps | parameter changes from start ES 0.033809 MAPPO 0.273567 PPO 0.030267
+round  17: 47717 team, 175612 motor steps | parameter changes from start ES 0.038338 MAPPO 0.288903 PPO 0.031413
+round  18: 54128 team, 232528 motor steps | parameter changes from start ES 0.038094 MAPPO 0.311574 PPO 0.032715
+round  19: 50619 team, 216068 motor steps | parameter changes from start ES 0.046844 MAPPO 0.312760 PPO 0.034171
+round  20: 43660 team, 186108 motor steps | parameter changes from start ES 0.047640 MAPPO 0.340090 PPO 0.035406
+validation 32 raids: won 0.969 +-0.031, hull 78, left 26.3 | mass 1.00 feint 1.00 pincer 1.00 flank 0.88
+selected round 5, saved joint.txt
+CEM        160 raids: won 0.969 +-0.014, hull 83, left 25.8 | mass 0.95 feint 1.00 pincer 0.98 flank 0.95
+warm       160 raids: won 1.000 +-0.000, hull 84, left 26.1 | mass 1.00 feint 1.00 pincer 1.00 flank 1.00
+joint      160 raids: won 0.975 +-0.012, hull 81, left 25.5 | mass 1.00 feint 0.95 pincer 1.00 flank 0.95
+CEM tracking: velocity error 152.4800, slew 2.1405, loss 152.8011
+warm tracking: velocity error 152.4956, slew 2.1387, loss 152.8164
+joint tracking: velocity error 152.5315, slew 2.1362, loss 152.8519
+
+Tests\train_team.cmd -compare-joint 20 (embedded snapshot)
+CEM        320 raids: won 0.988 +-0.006, hull 84, left 26.1 | mass 1.00 feint 0.99 pincer 0.97 flank 0.99
+warm       320 raids: won 0.984 +-0.007, hull 84, left 25.9 | mass 0.97 feint 1.00 pincer 0.96 flank 1.00
+joint      320 raids: won 0.988 +-0.006, hull 84, left 26.3 | mass 1.00 feint 0.99 pincer 1.00 flank 0.96
+CEM tracking: velocity error 152.0328, slew 2.1443, loss 152.3545
+warm tracking: velocity error 152.0482, slew 2.1424, loss 152.3695
+joint tracking: velocity error 152.0852, slew 2.1391, loss 152.4061
+
+Unreal -game -NoEarth -JointStack -nullrhi -benchmark -fps=30
+FORMED 24 of 24 on station when the pairs went out
+BATTLE hull 95, drones left 75, kills 8
+Test Completed. Result={Success} Name={Battle} Path={SkyCarrier.Play.Battle}
+**** TEST COMPLETE. EXIT CODE: 0 ****

@@ -1,0 +1,17 @@
+environment,arm,rules,press,flank,free,support,evade
+normal,Rules,0,0,0,0,0,0
+normal,JointStack,12509,50237,3687,6,7713,26
+normal,ScratchStack,0,74518,0,0,0,0
+normal,NoCommander,0,71978,0,0,0,0
+normal,NoTeam,0,0,0,0,0,0
+normal,MaskFriends,0,76518,0,0,0,0
+normal,OldPilot,0,72181,0,0,0,0
+normal,RobustStack,0,76518,0,0,0,0
+stress,Rules,0,0,0,0,0,0
+stress,JointStack,16909,45098,4231,8,7389,25
+stress,ScratchStack,0,79478,0,0,0,0
+stress,NoCommander,0,72686,0,0,0,0
+stress,NoTeam,0,0,0,0,0,0
+stress,MaskFriends,0,74139,0,0,0,0
+stress,OldPilot,0,74945,0,0,0,0
+stress,RobustStack,0,74139,0,0,0,0

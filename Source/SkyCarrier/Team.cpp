@@ -1,0 +1,208 @@
+#include "Team.h"
+
+#include <algorithm>
+
+namespace flight
+{
+namespace
+{
+Vec unit(const Vec& v)
+{
+	const double l = length(v);
+	return l > 1e-6 ? v * (1 / l) : Vec{ 1, 0, 0 };
+}
+
+double facing(const Vec& at, const Vec& velocity, const Vec& point) { return dot(unit(velocity), unit(point - at)); }
+}
+
+void Net::run(const float* x, Pass& pass) const
+{
+	const float* w = weights.data();
+	const auto layer = [&w](const float* from, int n, float* to, int m, bool bend)
+	{
+		for (int j = 0; j < m; ++j)
+		{
+			float sum = w[n];
+			for (int i = 0; i < n; ++i) { sum += w[i] * from[i]; }
+			to[j] = bend ? std::tanh(sum) : sum;
+			w += n + 1;
+		}
+	};
+	layer(x, in, pass.a.data(), Hidden, true);
+	layer(pass.a.data(), Hidden, pass.b.data(), Hidden, true);
+	layer(pass.b.data(), Hidden, pass.y.data(), out, false);
+}
+
+void Team::direct(double now, const Vec& home, const std::vector<Pilot>& pilots, const std::vector<Contact>& contacts, std::map<int, Order>& orders, std::mt19937& random)
+{
+	if (!net) { return; }
+	std::map<int, const Contact*> known;
+	std::map<int, const Pilot*> flying;
+	for (const Contact& c : contacts) { known[c.id] = &c; }
+	for (const Pilot& p : pilots) { flying[p.id] = &p; }
+	std::erase_if(memory, [&](const auto& m) { return !flying.count(m.first); });
+
+	// Who has somebody on the tail, and how many are on each enemy.
+	std::map<int, const Contact*> chased;
+	for (const Pilot& p : pilots)
+	{
+		double nearest = Tactics::ThreatRange;
+		for (const Contact& c : contacts)
+		{
+			const double range = length(c.at - p.at);
+			if (range < nearest && facing(c.at, c.velocity, p.at) > .85 && facing(p.at, p.velocity, c.at) < .3)
+			{
+				nearest = range;
+				chased[p.id] = &c;
+			}
+		}
+	}
+	std::map<int, int> on;
+	for (const Pilot& p : pilots)
+	{
+		const auto m = memory.find(p.id);
+		const int target = m != memory.end() && m->second.move != Move::Rules && now < m->second.until + .3 ? m->second.target : orders[p.id].target;
+		orders[p.id].role == Role::Form ? 0 : ++on[target];
+	}
+
+	for (const Pilot& p : pilots)
+	{
+		Order& order = orders[p.id];
+		const bool fighting = order.role == Role::Engage || order.role == Role::Bracket || order.role == Role::Cover || order.role == Role::Defend || order.role == Role::Spread;
+		const auto told = known.find(order.target);
+		if (!p.free || p.health <= 1 || !fighting || told == known.end() || length(told->second->at - p.at) > Range)
+		{
+			memory.erase(p.id);
+			continue;
+		}
+		Memory& m = memory[p.id];
+		const auto allowed = [&](const Contact& c) { return !p.targets || p.targets->count(c.id); }; // the commander's choice stands
+		const Contact* main = told->second;
+		const Contact* free = nullptr;
+		for (const Contact& c : contacts)
+		{
+			const double range = length(c.at - p.at);
+			if (&c != main && allowed(c) && !on[c.id] && range < Range && (!free || range < length(free->at - p.at))) { free = &c; }
+		}
+		std::vector<const Pilot*> friends;
+		for (const Pilot& q : pilots) { if (q.id != p.id && length(q.at - p.at) < Range) { friends.push_back(&q); } }
+		std::sort(friends.begin(), friends.end(), [&](const Pilot* a, const Pilot* b) { return length(a->at - p.at) < length(b->at - p.at); });
+		const Pilot* needy = nullptr;
+		for (const Pilot* q : friends) { if (chased.count(q->id) && length(q->at - p.at) < 2500) { needy = q; break; } }
+		const auto threat = chased.find(p.id);
+
+		if (m.saving >= 0 && !chased.count(m.saving))
+		{
+			if (flying.count(m.saving)) { merit[p.id] += 1; }
+			m.saving = -1;
+		}
+		if (now >= m.until)
+		{
+			// Everything as seen from the drone: ahead, right, up.
+			const Vec ahead = unit(p.velocity), right = unit(cross({ 0, 0, 1 }, ahead)) * -1, up = cross(ahead, right) * -1;
+			Step s{ p.id, {}, 0, 0, 0 };
+			size_t n = 0;
+			const auto put = [&](double v) { s.view[n++] = float(std::clamp(v, -3., 3.)); };
+			const auto place = [&](const Vec& v, double scale) { put(std::tanh(dot(v, ahead) / scale)); put(std::tanh(dot(v, right) / scale)); put(std::tanh(dot(v, up) / scale)); };
+			put(length(p.velocity) / 300 - 1);
+			put(p.velocity.z / 200);
+			put(p.health / 3.);
+			put(threat != chased.end());
+			put(length(p.at - home) / 10000);
+			for (const Role r : { Role::Spread, Role::Bracket, Role::Engage, Role::Cover, Role::Defend }) { put(order.role == r); }
+			place(main->at - p.at, 1500);
+			place(main->velocity - p.velocity, 300);
+			put(length(main->at - p.at) / 2000);
+			put(on[main->id] / 4.);
+			put(facing(main->at, main->velocity, p.at));
+			put(free != nullptr);
+			place(free ? free->at - p.at : Vec{}, 1500);
+			put(contacts.size() / double(pilots.size()));
+			for (int i = 0; i < Friends; ++i)
+			{
+				const Pilot* q = !maskFriends && i < int(friends.size()) ? friends[i] : nullptr;
+				place(q ? q->at - p.at : Vec{}, 1000);
+				place(q ? q->velocity - p.velocity : Vec{}, 300);
+				put(q && chased.count(q->id));
+				put(q && orders[q->id].target == main->id);
+			}
+			put(needy != nullptr);
+			place(needy ? chased[needy->id]->at - p.at : Vec{}, 1500);
+
+			s.allowed = 1 << int(Move::Rules) | 1 << int(Move::Press) | 1 << int(Move::Flank) | (free ? 1 << int(Move::Free) : 0) | (needy ? 1 << int(Move::Support) : 0) | (threat != chased.end() ? 1 << int(Move::Evade) : 0);
+			Net::Pass pass;
+			net->run(s.view.data(), pass);
+			float most = -1e9f, sum = 0;
+			for (int i = 0; i < Moves; ++i)
+			{
+				if (s.allowed >> i & 1 && pass.y[i] > most)
+				{
+					most = pass.y[i];
+					s.move = i;
+				}
+			}
+			if (explore)
+			{
+				for (int i = 0; i < Moves; ++i) { sum += s.allowed >> i & 1 ? std::exp(pass.y[i] - most) : 0; }
+				float left = std::uniform_real_distribution<float>(0, sum)(random);
+				for (int i = 0; i < Moves; ++i)
+				{
+					if (!(s.allowed >> i & 1)) { continue; }
+					s.move = i;
+					left -= std::exp(pass.y[i] - most);
+					if (left <= 0) { break; }
+				}
+				s.chance = pass.y[s.move] - most - std::log(sum);
+				log.push_back(s);
+			}
+			if (histogram) { ++(*histogram)[s.move]; }
+			m.move = Move(s.move);
+			m.until = now + Period;
+			m.saving = m.move == Move::Support ? needy->id : -1;
+			m.target = m.move == Move::Free ? free->id : m.move == Move::Support ? chased[needy->id]->id : m.move == Move::Evade ? threat->second->id : main->id;
+		}
+
+		const auto target = known.find(m.target);
+		if (target == known.end())
+		{
+			m.until = 0; // it is gone, think again next time
+			continue;
+		}
+		const Contact& t = *target->second;
+		const Pilot* other = nullptr;
+		int crowd = 0;
+		for (const Pilot* q : friends)
+		{
+			if (orders[q->id].target != t.id) { continue; }
+			++crowd;
+			other = other ? other : q;
+		}
+		if (m.move != Move::Rules)
+		{
+			// Two on one target from different sides is what flanking is for, five on one or a near miss is not.
+			if (other && crowd < 4 && std::max(length(p.at - t.at), length(other->at - t.at)) < 1500 && dot(unit(p.at - t.at), unit(other->at - t.at)) < .5) { merit[p.id] += .05; }
+		}
+		if (crowd >= 4 || (!friends.empty() && length(friends[0]->at - p.at) < 40)) { merit[p.id] -= .05; }
+
+		switch (m.move)
+		{
+		case Move::Rules: break;
+		case Move::Press: case Move::Free: case Move::Support:
+			order = { Role::Engage, t.id, t.at, t.velocity };
+			break;
+		case Move::Flank:
+		{
+			const double range = length(t.at - p.at);
+			const Vec side = unit(cross({ 0, 0, 1 }, t.at - p.at));
+			const double way = other ? (dot(other->at - p.at, side) > 0 ? -1 : 1) : dot(p.velocity, side) > 0 ? 1 : -1;
+			if (range < 600) { order = { Role::Engage, t.id, t.at, t.velocity }; } // round it, now shoot
+			else { order = { Role::Bracket, t.id, t.at + t.velocity * std::min(range / (2 * DroneSpeed), 3.) + side * (way * .5 * range), t.velocity }; }
+			break;
+		}
+		case Move::Evade:
+			order = { Role::Defend, t.id, p.at + unit(t.at - p.at) * 1000 + Vec{ 0, 0, -250 }, {} };
+			break;
+		}
+	}
+}
+}

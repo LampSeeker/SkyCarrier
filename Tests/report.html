@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkyCarrier · 비행 학습 기록</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef2f5;color:#152b40;font:15px/1.6 "Segoe UI","Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums}main,header div{max-width:1080px;margin:auto;padding:24px}header{background:#102940;color:white;border-top:5px solid #27c6ab}header small{letter-spacing:.18em;color:#83e8d3;font-weight:700}h1{margin:6px 0;font-size:29px}h2{font-size:20px;margin:0 0 12px}section{background:white;border:1px solid #dbe4e9;border-radius:12px;padding:22px;margin-bottom:18px}p{color:#516679;margin:10px 0}select,button{font:inherit;padding:6px 12px;border:1px solid #bed0db;border-radius:6px;background:white;color:#163a55;cursor:pointer}button{background:#144962;color:white}label{margin-right:12px}svg{display:block;width:100%;height:auto}text{font:13px "Segoe UI",sans-serif;fill:#526a79}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:14px}td,th{text-align:right;padding:9px;border-bottom:1px solid #e5ebef}th{color:#446178;background:#f4f8fa}td:first-child,th:first-child{text-align:left}tr.active{background:#ddf7ef;font-weight:700}.scroll{overflow-x:auto}.top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}.graphs{display:grid;grid-template-columns:1fr 1fr;gap:16px}b{color:#08796c}input{width:62%;accent-color:#08796c}#readout{font-family:monospace;font-size:15px}.legend{color:#007d71;font-weight:600}.orange{color:#b65a20} @media(max-width:650px){.graphs{grid-template-columns:1fr}section{padding:12px}main{padding:10px}header div{padding:18px}}
+</style>
+<header><div><small>SKYCARRIER　 /　 FLIGHT LAB</small><h1>비행 안정성과 편대 학습</h1><span id="status"></span></div></header>
+<main>
+<section><div class="top"><h2>학습 과정</h2><label>단계 <select id="stage"><option value="flight">비행 안정화</option><option value="joint">공동 학습</option></select></label></div>
+<div class="graphs"><div>검증 손실<svg id="loss"></svg></div><div><select id="metric"><option value="altitude_m">평균 고도 편차 (m)</option><option value="slew">각속도 변화 (rad/s²)</option><option value="error_mps">속도 오차 (m/s)</option><option value="recovery_s">실속 회복 (s)</option><option value="train_loss">학습 손실</option></select><svg id="quality"></svg></div></div>
+<p id="note"></p></section>
+<div id="audit"><section><div class="top"><h2>동일 조건 비교</h2><label>환경 <select id="env"><option value="stress">복합 교란</option><option value="normal">기본</option></select></label></div>
+<p>편대 전투 · 같은 초기 조건에서 정책만 교체했습니다. 손실과 조종 변화는 낮을수록 좋습니다.</p>
+<div class="scroll" id="results"></div><p>MaskFriends는 주변 아군 3대의 입력 24개만 가립니다. 행동 가능 조건과 다른 아군 관련 신호는 남습니다. OldPilot은 조종망만 ScratchStack으로 교체합니다.</p>
+<h2>전술망의 행동 선택 횟수</h2><div class="scroll" id="moves"></div>
+<p>전술망이 직접 결정을 내린 시점만 집계합니다. 전술망을 끈 구성의 선택 횟수는 모두 0입니다. 한 행동에 집중돼 있다면 높은 승률만으로 협동을 판단하기 어렵습니다.</p>
+<h2>단독 비행</h2><div class="scroll" id="flights"></div><p>고도는 시작 높이에서 벗어난 거리의 평균입니다. 회복은 고받음각 출발 후 실속 범위를 벗어나 대기 속도 140m/s 이상을 0.5초 유지하기까지 걸린 시간입니다. 미회복은 12초로 기록합니다.</p></section>
+<section><div class="top"><h2>비행 궤적 재생 · 복합 교란</h2><select id="scenario"><option value="0">수평 비행</option><option value="1">선회</option><option value="2">속도 변경</option><option value="3">실속 회복</option></select></div>
+<p><span class="legend">● RobustStack</span>　<span class="legend orange">● ScratchStack</span>　회색 점선은 목표 속도와 시작 고도입니다.</p>
+<div class="graphs"><div>고도 변화 (m)<svg id="alt"></svg></div><div>속도 (m/s)<svg id="speed"></svg></div></div>
+<div class="top"><button id="play">재생</button><input id="time" aria-label="재생 시간" type="range" min="0" max="119" value="0"><span id="readout"></span></div>
+<p>시나리오별 한 번의 기록을 재생합니다. 위 표는 전체 시험의 평균입니다.</p></section></div>
+</main>
+<script>
+const data=/*RUN_DATA*/, el=id=>document.getElementById(id), fmt=(n,k=2)=>Number(n).toFixed(k);
+const colors=['#087f70','#d47531'];
+function graph(id,lines,k,x='step',index=-1,ref=null){
+ const svg=el(id),all=lines.flat(),xs=all.map(p=>+p[x]),ys=all.map(p=>+p[k]);
+ svg.setAttribute('viewBox','0 0 480 192'); if(!all.length){svg.innerHTML='';return}
+ if(ref!==null)ys.push(ref);
+ let lo=Math.min(...ys),hi=Math.max(...ys),pad=(hi-lo)*.1||.01;lo-=pad;hi+=pad;
+ const a=Math.min(...xs),b=Math.max(...xs),X=v=>64+390*(v-a)/(b-a||1),Y=v=>155-135*(v-lo)/(hi-lo);
+ let s='';
+ for(let i=0;i<=3;i++){const v=lo+(hi-lo)*i/3,y=Y(v);s+='<path stroke="#dae5ed" d="M64 '+y+'H454"/><text x="56" y="'+(y+5)+'" text-anchor="end">'+fmt(v,hi-lo<.2?4:2)+'</text>'}
+ if(ref!==null)s+='<path stroke="#718293" stroke-dasharray="4 3" d="M64 '+Y(ref)+'H454"/>';
+ for(let i=0;i<=4;i++){let v=a+(b-a)*i/4;s+='<text x="'+X(v)+'" y="180" text-anchor="middle">'+fmt(v,x==='t'?1:0)+'</text>'}
+ lines.forEach((line,i)=>{const p=line[index<0?line.length-1:index];if(!p)return;
+ s+='<polyline fill="none" stroke="'+colors[i]+'" stroke-width="2.3" points="'+line.map(q=>X(+q[x])+','+Y(+q[k])).join(' ')+'"/><circle fill="'+colors[i]+'" stroke="white" stroke-width="1.5" cx="'+X(+p[x])+'" cy="'+Y(+p[k])+'" r="5"/>'});
+ svg.innerHTML=s
+}
+function plots(){
+ const rows=data.metrics.filter(p=>p.stage===el('stage').value),v=rows.filter(p=>p.validation_loss!==''),m=el('metric').value;
+ graph('loss',[v],'validation_loss');graph('quality',[rows.filter(p=>p[m]!=='' && !(m==='train_loss' && +p[m]===0))],m);
+ if(!v.length){el('note').textContent='검증 대기 중';return}
+ const best=v.reduce((a,b)=>+a.validation_loss<+b.validation_loss?a:b);
+ el('note').textContent='가장 낮은 검증 손실 '+fmt(best.validation_loss,5)+'  ·  '+best.step+'단계  ·  가로축은 누적 학습 단계입니다.'
+}
+function table(id,headers,rows,cols){
+ const body=rows.filter(r=>r.environment===el('env').value).map(r=>'<tr class="'+(r.arm==='RobustStack'?'active':'')+'"><td>'+r.arm+'</td>'+cols.map(f=>'<td>'+f(r)+'</td>').join('')+'</tr>').join('');
+ el(id).innerHTML='<table><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table>'
+}
+function tables(){
+ table('results',['구성','승 / 전체','손실','모함 내구도','잔존 기체','오차 m/s','각속도 변화'],data.summary,[r=>r.wins+' / '+r.games,r=>fmt(r.loss,4),r=>fmt(r.hull),r=>fmt(r.left),r=>fmt(r.error_mps),r=>fmt(r.slew)]);
+ table('moves',['구성','기본 규칙','정면 추격','우회','미할당','지원','회피'],data.decisions,['rules','press','flank','free','support','evade'].map(k=>r=>(+r[k]).toLocaleString('ko-KR')));
+ table('flights',['구성','속도 오차 m/s','각속도 변화','고도 편차 m','회복 s','실속 비율'],data.flights,[r=>fmt(r.error_mps),r=>fmt(r.slew),r=>fmt(r.altitude_m),r=>fmt(r.recovery_s),r=>fmt(r.stall_fraction*100,3)+'%'])
+}
+function replay(){
+ const lines=['RobustStack','ScratchStack'].map(key=>data.traces[key].filter(r=>r.case===el('scenario').value)),i=+el('time').value;
+ graph('alt',lines,'z','t',i,0);graph('speed',lines,'speed','t',i,+lines[0][0].target);el('readout').textContent=fmt(lines[0][i].t,1)+' / 12.0 s'
+}
+let timer;
+el('play').onclick=()=>{if(timer){clearInterval(timer);timer=null;el('play').textContent='재생';return}
+ if(+el('time').value===119)el('time').value=0;el('play').textContent='정지';timer=setInterval(()=>{el('time').stepUp();replay();if(+el('time').value===119)el('play').click()},100)};
+el('status').textContent='마지막 기록 '+data.metrics.at(-1).step+'단계';
+el('stage').onchange=el('metric').onchange=plots;plots();
+el('env').onchange=tables;el('time').oninput=el('scenario').onchange=replay;
+if(data.summary.length&&data.traces.RobustStack&&data.traces.ScratchStack){tables();replay()}else{el('audit').hidden=true}
+</script></html>

@@ -1,0 +1,12 @@
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+.vs/
+*.sln
+*.slnx
+
+# Cesium: the access token is private, the plugin is a 1 GB download
+/cesium_token.txt
+/Plugins/CesiumForUnreal/
+/cesium-request-cache.sqlite*

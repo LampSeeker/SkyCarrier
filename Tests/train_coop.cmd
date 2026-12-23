@@ -1,0 +1,11 @@
+@echo off
+rem Trains solo and shared policies on the four drone task. Arguments: new folder for the results, seeds (5), rounds (300).
+setlocal
+for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+set "PATH=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer;%PATH%"
+call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
+set "OUT=%~dp0..\Intermediate\TrainingCoop"
+set "SRC=%~dp0..\Source\SkyCarrier"
+if not exist "%OUT%" mkdir "%OUT%"
+cl /nologo /MP /std:c++20 /O2 /fp:fast /arch:AVX2 /EHsc /W4 /utf-8 "%~dp0TrainCoop.cpp" "%SRC%\Team.cpp" "%SRC%\Tactics.cpp" "%SRC%\FlightModel.cpp" /Fo"%OUT%\\" /Fe"%OUT%\train.exe" || exit /b 1
+"%OUT%\train.exe" %*
