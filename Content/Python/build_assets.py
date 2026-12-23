@@ -56,6 +56,7 @@ def scalar(mat, value, name=None):
 
 # Hull: painted metal with panel joints and streaks along the airflow. UVs are 20 m per unit.
 m = material("M_Hull")
+mel.set_material_usage(m, unreal.MaterialUsage.MATUSAGE_NANITE)  # else a packaged game draws the default material
 uv = node(m, unreal.MaterialExpressionTextureCoordinate)
 paint = node(m, unreal.MaterialExpressionVectorParameter, parameter_name="Color", default_value=unreal.LinearColor(0.5, 0.5, 0.5, 1))
 detail = custom(m, """
@@ -108,6 +109,8 @@ for key in ("d", "n", "s"):
         texture.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)
     assets.save_loaded_asset(texture)
 m = material("M_Drone")
+for usage in (unreal.MaterialUsage.MATUSAGE_NANITE, unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES):
+    mel.set_material_usage(m, usage)
 S = unreal.MaterialSamplerType
 base = node(m, unreal.MaterialExpressionTextureSample, texture=textures["d"], sampler_type=S.SAMPLERTYPE_COLOR)
 bump = node(m, unreal.MaterialExpressionTextureSample, texture=textures["n"], sampler_type=S.SAMPLERTYPE_NORMAL)
@@ -125,12 +128,6 @@ for name, rgb in (("Drone", (0.4, 0.4, 0.4)), ("Hostile", (0.3, 0.045, 0.03))):
     mel.set_material_instance_vector_parameter_value(inst, "Color", unreal.LinearColor(*rgb, 1))
     mel.update_material_instance(inst)
     assets.save_loaded_asset(inst)
-
-# Trails, beams and explosions.
-m = material("M_Glow", blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True)
-tint = node(m, unreal.MaterialExpressionVectorParameter, parameter_name="Color", default_value=unreal.LinearColor(1, 3, 6, 1))
-mel.set_material_usage(m, unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)  # gun rounds
-finish(m, EMISSIVE_COLOR=(tint, ""), OPACITY=(scalar(m, 1, "Opacity"), ""))
 
 # Shield: hexagons brightening towards the rim.
 m = material("M_Shield", blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True)
@@ -214,7 +211,8 @@ def spawn(cls, z=0, rot=None):
     return actors.spawn_actor_from_class(cls, unreal.Vector(0, 0, z), rot or unreal.Rotator(0, 0, 0))
 
 
-sun = spawn(unreal.DirectionalLight, rot=unreal.Rotator(roll=0, pitch=-38, yaw=-140)).get_component_by_class(unreal.DirectionalLightComponent)
+# Mid afternoon: X is east and Y south, so the light comes from the south-west.
+sun = spawn(unreal.DirectionalLight, rot=unreal.Rotator(roll=0, pitch=-30, yaw=-50)).get_component_by_class(unreal.DirectionalLightComponent)
 sun.set_mobility(unreal.ComponentMobility.MOVABLE)
 sun.set_editor_properties({"intensity": 9.0, "atmosphere_sun_light": True, "cast_cloud_shadows": True})
 spawn(unreal.SkyAtmosphere)
@@ -229,7 +227,8 @@ fog.set_editor_properties({"fog_density": 0.002, "fog_height_falloff": 0.02})
 volume = spawn(unreal.PostProcessVolume)
 volume.set_editor_property("unbound", True)
 s = volume.get_editor_property("settings")
-for key, value in {"auto_exposure_min_brightness": 0.6, "auto_exposure_max_brightness": 3.0, "bloom_intensity": 0.7}.items():
+for key, value in {"auto_exposure_min_brightness": 0.6, "auto_exposure_max_brightness": 3.0, "auto_exposure_bias": 0.2, "bloom_intensity": 0.7,
+                   "color_contrast": unreal.Vector4(1.06, 1.06, 1.06, 1)}.items():
     s.set_editor_property("override_" + key, True)
     s.set_editor_property(key, value)
 volume.set_editor_property("settings", s)

@@ -33,6 +33,7 @@ for key, output, pin in (("d", P.MP_BASE_COLOR, "RGB"), ("m", P.MP_METALLIC, "R"
     sample.set_editor_property("sampler_type", S.SAMPLERTYPE_COLOR if key == "d" else S.SAMPLERTYPE_MASKS)
     if not mel.connect_material_property(sample, pin, output):
         raise RuntimeError(f"cannot connect {key}")
+mel.set_material_usage(mat, unreal.MaterialUsage.MATUSAGE_NANITE)  # else a packaged game draws the default material
 mel.recompile_material(mat)
 assets.save_loaded_asset(mat)
 
