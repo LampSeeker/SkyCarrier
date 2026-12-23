@@ -380,7 +380,7 @@ void Battle::decide()
 	commander.direct(now, ship.at, pilots[0], contacts[0]);
 	for (int side = 0; side < 2; ++side)
 	{
-		auto orders = brains[side].decide(now, base(side).at, pilots[side], contacts[side]);
+		auto orders = brains[side].decide(now, base(side == 1).at, pilots[side], contacts[side]);
 		if (side == 0) { team.direct(now, ship.at, pilots[0], contacts[0], orders, random); }
 		for (const auto& [id, order] : orders)
 		{

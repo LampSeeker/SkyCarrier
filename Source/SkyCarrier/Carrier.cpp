@@ -206,7 +206,7 @@ void ACarrier::Sail(float DeltaSeconds)
 {
 	const bool bFights = Defense.Hull > 0 && !Foe->Outcome;
 	Steer = FVector2D(flight::Captain::steer(AsShip(), Foe->AsShip()), 0);
-	Throttle = flight::Captain::Throttle;
+	Throttle = float(flight::Captain::Throttle);
 	Pending = bFights ? Pending + Captain.launch(DeltaSeconds, Foe->Battle->count(true) + Pending, Stock - Pending) : 0;
 }
 
