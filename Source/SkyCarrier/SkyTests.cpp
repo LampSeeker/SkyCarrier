@@ -225,7 +225,7 @@ bool FDuelTest::RunTest(const FString&)
 	{
 		UE_LOG(LogTemp, Display, TEXT("DUEL hull %.0f, enemy hull %.0f, out %d and %d"), FindShip()->Defense.Hull, FindShip()->Rival->Defense.Hull, Count(false), Count(true));
 		TestTrue("both fly on", FindShip()->GetActorLocation().Z > 150000 && FindShip()->Rival->GetActorLocation().Z > 150000);
-		if (!FindShip()->Outcome) { FindShip()->Rival->TakeHit(100); }
+		if (!FindShip()->Outcome) { FindShip()->Rival->TakeHit(200); }
 	});
 	Until(this, TEXT("the duel is decided"), 5, [] { return FindShip()->Outcome != 0; });
 	ADD_LATENT_AUTOMATION_COMMAND(FEngineWaitLatentCommand(1));

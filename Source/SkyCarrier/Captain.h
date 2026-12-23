@@ -10,11 +10,14 @@ namespace flight
 struct Captain
 {
 	static constexpr double Start = 18000;   // between the ships when a duel begins
-	static constexpr double Station = 13000; // it closes to this and then circles: strikes are short, its guns still see them come
+	static constexpr double Station = 13000; // it closes to this and then circles
 	static constexpr double Period = 14;     // between two launches of eight
 	static constexpr int Out = 40;           // it keeps this many in the air while the bays last
 
 	static constexpr double Throttle = .7, Helm = .6; // a harder turn or less power bleeds the speed until the wing drops
+
+	/** Hulls take this much less in a duel. Without it everybody attacking at once always wins, now that the ships have no guns. */
+	static constexpr double Armour = 2;
 
 	double timer = 6;
 

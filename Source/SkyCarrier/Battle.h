@@ -190,7 +190,7 @@ private:
 	void home(double seconds); // the missiles
 	void trigger(int id, Drone& d, const Body& b, const Vec& target, const Vec& targetVelocity, bool hull);
 	void hit(double seconds); // the gun rounds
-	void defend(double seconds, bool hostile);
+	void defend(double seconds);
 	Vec wanted(int id, Drone& d, const Body& b);
 	double roll() { return std::uniform_real_distribution<>(-1, 1)(random); }
 
@@ -198,7 +198,7 @@ private:
 	std::mt19937 random;
 	std::mt19937 defenseRandom; // apart, so that the defence chosen does not change the rest of the battle's luck
 	Tactics brains[2] = { Tactics(true), Tactics(false) }; // own drones, hostile ones
-	double now = 0, decideTimer = 0, gunTimer[2] = {};
+	double now = 0, decideTimer = 0, gunTimer = 0;
 	bool duel = false;
 	int lastId = 0;
 };

@@ -27,6 +27,7 @@ struct Duel
 	double hull[2] = { 100, 100 }, now = 0;
 	int stock[2] = { 80, 80 }, sent[2] = {}, pending[2] = {}, landed[2] = {}, strikes;
 	double release[2] = {}, nearest = 1e9, farthest = 0, worstHeight = 0;
+	int shipShots = 0;
 	bool homeDrop = true; // every enemy drone starts at its own ship
 
 	Duel(unsigned seed, int strikes, bool cameras) : b(seed), strikes(strikes)
@@ -68,14 +69,15 @@ struct Duel
 		b.advance(seconds);
 		for (const Event& e : b.events)
 		{
-			if (e.kind == Event::ShipHit) { hull[e.hostile] -= e.damage; }
+			shipShots += e.kind == Event::Defended;
+			if (e.kind == Event::ShipHit) { hull[e.hostile] -= e.damage / Captain::Armour; }
 			if (e.kind == Event::Landed) { ++stock[e.hostile]; ++landed[e.hostile]; }
 		}
 	}
 	void play() { while (!over()) { step(1. / 30); } }
 };
 
-struct Result { int won = 0, lost = 0, homeward = 0; double time = 0, hull = 0, enemy = 0, kills = 0; bool drop = true; double nearest = 1e9, farthest = 0, height = 0; };
+struct Result { int won = 0, lost = 0, homeward = 0; double time = 0, hull = 0, enemy = 0, kills = 0; bool drop = true; int shots = 0; double nearest = 1e9, farthest = 0, height = 0; };
 
 Result fight(int games, int strikes, const std::function<void(Battle&)>& arm, bool cameras = false)
 {
@@ -91,7 +93,7 @@ Result fight(int games, int strikes, const std::function<void(Battle&)>& arm, bo
 				Duel d(7100000 + i, strikes, cameras);
 				arm(d.b);
 				d.play();
-				each[i] = { d.hull[1] <= 0 && d.hull[0] > 0, d.hull[0] <= 0, d.landed[1], d.now, std::max(d.hull[0], 0.), std::max(d.hull[1], 0.), double(d.b.kills), d.homeDrop, d.nearest, d.farthest, d.worstHeight };
+				each[i] = { d.hull[1] <= 0 && d.hull[0] > 0, d.hull[0] <= 0, d.landed[1], d.now, std::max(d.hull[0], 0.), std::max(d.hull[1], 0.), double(d.b.kills), d.homeDrop, d.shipShots, d.nearest, d.farthest, d.worstHeight };
 			}
 		});
 	}
@@ -99,7 +101,7 @@ Result fight(int games, int strikes, const std::function<void(Battle&)>& arm, bo
 	Result s;
 	for (const Result& r : each)
 	{
-		s.won += r.won; s.lost += r.lost; s.homeward += r.homeward; s.drop &= r.drop;
+		s.won += r.won; s.lost += r.lost; s.homeward += r.homeward; s.drop &= r.drop; s.shots += r.shots;
 		s.time += r.time / games; s.hull += r.hull / games; s.enemy += r.enemy / games; s.kills += r.kills / games;
 		s.nearest = std::min(s.nearest, r.nearest); s.farthest = std::max(s.farthest, r.farthest); s.height = std::max(s.height, r.height);
 	}
@@ -126,6 +128,7 @@ int main(int argc, char** argv)
 
 	check("enemy drones start at their own ship", half.drop, 1, 1);
 	check("enemy drones land there again", half.homeward, 1, 1e9);
+	check("ships never fire", passive.shots + half.shots + all.shots + best.shots, 0, 0);
 	check("ships keep apart, km", half.nearest / 1000, 7, 20);
 	check("ships stay in reach, km", half.farthest / 1000, 7, 20);
 	check("ships hold their height, m", half.height, 0, 300);

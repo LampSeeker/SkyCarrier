@@ -332,8 +332,7 @@ void Battle::advance(double seconds)
 {
 	events.clear();
 	now += seconds;
-	defend(seconds, false);
-	if (duel) { defend(seconds, true); }
+	if (!duel) { defend(seconds); } // in a duel the ships only carry, their drones do all the fighting
 	decideTimer -= seconds;
 	if (decideTimer <= 0)
 	{
@@ -838,29 +837,27 @@ void Battle::home(double seconds)
 	for (const int id : gone) { world->remove(id); }
 }
 
-void Battle::defend(double seconds, bool hostile)
+void Battle::defend(double seconds)
 {
-	const Ship& own = base(hostile);
-	double& timer = gunTimer[hostile];
-	timer -= seconds;
-	if (timer > 0 || !own.guns) { return; }
+	gunTimer -= seconds;
+	if (gunTimer > 0 || !ship.guns) { return; }
 	int nearest = -1;
 	double best = ShipGunRange;
 	for (const auto [e, id, b, m] : world->all.view<const Id, const Body, const Missile>().each())
 	{
-		const double range = length(b.at - own.at);
-		if (m.goal < 0 && m.hostile != hostile && range < best)
+		const double range = length(b.at - ship.at);
+		if (m.goal < 0 && range < best)
 		{
 			nearest = id.value;
 			best = range;
 		}
 	}
 	if (nearest < 0) { return; }
-	timer = ShipGunPeriod;
-	events.push_back({ Event::Defended, nearest, body(nearest)->at, 0, hostile });
+	gunTimer = ShipGunPeriod;
+	events.push_back({ Event::Defended, nearest, body(nearest)->at });
 	if (roll() < 2 * ShipGunChance - 1)
 	{
-		intercepted += !hostile;
+		++intercepted;
 		world->remove(nearest);
 	}
 }

@@ -151,7 +151,7 @@ void ACarrier::BeginPlay()
 		Docked->AddInstance(BaySlot(I));
 	}
 	Shield->CreateDynamicMaterialInstance(0);
-	GunBeam->CreateDynamicMaterialInstance(0)->SetVectorParameterValue("Color", Foe ? FLinearColor(12, 4, 2) : FLinearColor(3, 12, 6));
+	GunBeam->CreateDynamicMaterialInstance(0)->SetVectorParameterValue("Color", FLinearColor(3, 12, 6));
 	if (Foe)
 	{
 		// The same ship in the enemy's red.
@@ -159,7 +159,7 @@ void ACarrier::BeginPlay()
 		{
 			FLinearColor Paint;
 			UMaterialInstanceDynamic* Material = Hull->CreateDynamicMaterialInstance(I);
-			if (Material && Material->GetVectorParameterValue(FHashedMaterialParameterInfo("Color"), Paint)) { Material->SetVectorParameterValue("Color", Paint * FLinearColor(0.7f, 0.12f, 0.1f)); }
+			if (Material && Material->GetVectorParameterValue(FHashedMaterialParameterInfo("Color"), Paint)) { Material->SetVectorParameterValue("Color", Paint * FLinearColor(0.3f, 0.025f, 0.02f)); }
 		}
 		Docked->SetMaterial(0, HostileMaterial);
 		return;
@@ -271,7 +271,7 @@ void ACarrier::Fight(float DeltaSeconds)
 			Side->TakeHit(Event.damage);
 			break;
 		case flight::Event::Defended:
-			Side->ShowGun(Centimetres(Event.to));
+			ShowGun(Centimetres(Event.to));
 			break;
 		case flight::Event::Fired:
 			ShowMissile(Event.id);
@@ -518,7 +518,7 @@ void ACarrier::StartSalvo()
 void ACarrier::TakeHit(float Damage)
 {
 	if ((Foe ? Foe->Outcome : Outcome) != 0) { return; } // the duel is decided
-	if (Defense.Hit(Damage))
+	if (Defense.Hit(Foe || Rival ? Damage / float(flight::Captain::Armour) : Damage))
 	{
 		Flash = 1;
 	}
