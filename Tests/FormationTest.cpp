@@ -1,9 +1,51 @@
 #include "../Source/SkyCarrier/FormationPolicy.h"
 #include "../Source/SkyCarrier/FormationChoice.h"
+#include "../Source/SkyCarrier/SurveyTeamPolicy.h"
 #include <cassert>
 #include <cstdio>
 
 using namespace formation;
+
+static void checkSurveyTeam()
+{
+	using namespace formation::team;
+	for (const bool hard : {false,true})
+	{
+		for (unsigned seed=160000;seed<160012;++seed)
+		{
+			Course c(seed,hard);
+			Mission m;
+			m.reset(c,seed,hard);
+			flight::MotionAudit audit;
+			c.pilot.audit=&audit;
+			while (c.tick<12*Hz) { m.advance(c,trainedActor); }
+			const int used=m.sent;
+			assert(used>0 && m.observed>=28);
+			m.advance(c,trainedActor);
+			assert(m.failed>=0 && !m.agents[m.failed].camera && m.replacement>=0 && m.replacement!=m.failed);
+			assert(m.agents[m.replacement].role==m.lostLane && m.sent>used);
+			while (c.tick<23*Hz) { m.advance(c,trainedActor); }
+			const auto before=m.agents;
+			const int messages=m.sent;
+			while (c.tick<35*Hz) { m.advance(c,trainedActor); }
+			assert(m.sent==messages);
+			for (int i=0;i<Count;++i) { assert(before[i].role==m.agents[i].role); }
+			while (!m.done(c)) { m.advance(c,trainedActor); }
+			assert(m.success(c) && m.duplicates==0 && m.returned==4);
+			assert(audit.samples==Finish*Count*2 && audit.minForward>0 && !audit.flipped && !audit.invalid);
+			assert(audit.maxStepDegrees<1);
+		}
+	}
+	Course c(160000);
+	Mission m;
+	m.reset(c,160000,false);
+	while (!m.done(c)) { m.advance(c,trainedActor,Protocol::Frozen); }
+	assert(m.replacement<0 && m.observed<Total && !m.success(c));
+	Course silent(160000);
+	m.reset(silent,160000,false);
+	while (!m.done(silent)) { m.advance(silent,trainedActor,Protocol::Silent); }
+	assert(m.sent==0);
+}
 
 static void checkChoices()
 {
@@ -78,6 +120,7 @@ static Summary run(unsigned seed, bool stress, const Policy& policy, Mode mode)
 int main()
 {
 	checkChoices();
+	checkSurveyTeam();
 	const auto& shared = trained(Mode::Shared);
 	const auto& solo = trained(Mode::Solo);
 	const auto& resilient = trained(Mode::Outage);

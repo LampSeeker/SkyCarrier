@@ -53,6 +53,7 @@ public:
 	std::array<Craft, Count> craft{};
 	std::array<Obstacle, 2> towers{};
 	Summary stats;
+	flight::PilotPolicy pilot;
 
 	explicit Course(unsigned seed, bool stress = false)
 	{
@@ -110,7 +111,7 @@ public:
 			auto& c = craft[i];
 			if (!c.active) { continue; }
 			const auto before = c.attitude;
-			flight::flyDrone(c.velocity,c.attitude,c.desired,Dt,true);
+			flight::flyDrone(c.velocity,c.attitude,c.desired,Dt,true,1,pilot);
 			change += std::abs(c.attitude.roll-before.roll)+std::abs(c.attitude.pitch-before.pitch);
 			c.pos = c.pos + c.velocity*Dt;
 			c.slot = centre + (targets ? forward*(*targets)[i].x + right*(*targets)[i].y : offset(i));

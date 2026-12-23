@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "FormationChoice.h"
+#include "SurveyTeam.h"
 #include "FormationPawn.generated.h"
 
 class UStaticMeshComponent;
@@ -18,9 +19,13 @@ public:
 	void Restart();
 	formation::Course Course{900000};
 	formation::survey::Exercise Survey;
+	formation::team::Mission Team;
+	flight::MotionAudit Motion;
+	bool bTeam = false;
+	int32 ProtocolIndex = 0;
 	bool bChoice = false;
 	int32 Selector = 2;
-	bool Finished() const { return bChoice ? Survey.done(Course) : Course.done(); }
+	bool Finished() const { return bTeam ? Team.done(Course) : bChoice ? Survey.done(Course) : Course.done(); }
 	unsigned Seed = 900000;
 	int32 ModeIndex = 0;
 	bool bStress = false, bFrozen = false;

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SkyCarrier · 편대 비행 기록</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#09151c;color:#eef5f8;font:15px/1.55 system-ui,"Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1140px;margin:auto;padding:28px 26px}header,.row,nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:20px}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-1px}h2{font-size:16px}small,.muted,p{color:#a2bac5;font-size:13px}
+.brand{font:600 12px monospace;letter-spacing:2px;color:#72ead1;margin-bottom:5px}select,button{border:1px solid #375360;background:#142933;color:inherit;border-radius:7px;font:inherit;cursor:pointer;padding:7px 11px}
+button:hover,select:hover,button.active{border-color:#77ead5;color:#77ead5}#play{background:#74e2cc;color:#071b1e;min-width:85px;font-weight:bold}
+.frame{border:1px solid #27424f;border-radius:13px;background:#0f202a;overflow:hidden}.grid{display:grid;grid-template-columns:1.75fr 1fr;gap:16px}
+.pad{padding:16px}.row{justify-content:space-between}#phase{color:#80ebd6;font-size:17px;font-weight:bold}canvas{display:block;width:100%;background:#0b1b24}#map{height:325px}#route{height:118px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);padding:13px 16px;border-top:1px solid #28404b}strong{font-size:21px;display:block}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:14px;margin-top:10px}td,th{padding:10px 2px;border-bottom:1px solid #263f4b;white-space:nowrap}th{font-size:12px;font-weight:500;color:#aac0ce}td:first-child,th:first-child{text-align:left}
+#slider{flex:1;min-width:80px;accent-color:#74e2cc}nav{margin:16px 0 12px}#clock{font:15px monospace;min-width:104px}#jumps button{font-size:13px;padding:5px 9px}
+.footer{margin:22px 0 8px;padding-top:14px;border-top:1px solid #29404d}#aggregate{margin:6px 0;color:#d8e7ed}#link{color:#ffc57c}
+@media(max-width:800px){main{padding:14px}.grid{grid-template-columns:1fr}#map{height:270px}.pad{padding:12px}#route{height:104px}#clock{font-size:13px;min-width:90px}nav{gap:7px}select,button{padding:6px 8px;font-size:14px}strong{font-size:18px}}
+</style>
+<main>
+<header><div><div class="brand">SKYCARRIER &nbsp; / &nbsp; FLIGHT LOG</div><h1>네 기체의 측량 비행</h1></div>
+<div class="row"><select id="mode" aria-label="역할 배정 방식"><option value="team">분산 배정 · 학습 후</option><option value="initial">분산 배정 · 학습 전</option><option value="frozen">첫 배정 고정</option><option value="silent">메시지 차단</option></select>
+<select id="level" aria-label="코스"><option value="normal">기본 코스</option><option value="stress">확장 코스</option></select></div></header>
+<div class="grid">
+<section class="frame"><div class="pad row"><span id="phase"></span><span id="link"></span></div>
+<canvas id="map" aria-label="기체 중심을 따라가는 지상 궤적"></canvas>
+<div class="metrics"><div><small>측량 지점</small><strong id="count"></strong></div><div><small>중복 관측</small><strong id="dup"></strong></div><div><small>전달 메시지</small><strong id="sent"></strong></div></div></section>
+<section class="frame pad"><div class="row"><h2>기체별 상태</h2><small>시드 160000</small></div>
+<table><thead><tr><th>기체</th><th>담당</th><th>잔량</th><th>전진 m/s</th></tr></thead><tbody id="craft"></tbody></table>
+<div class="row" style="margin:14px 0 6px"><h2>전체 지상 궤적</h2><small>고정 시점</small></div>
+<canvas id="route" aria-label="출발 지점과 복귀 경로"></canvas></section></div>
+<nav><button id="play">재생</button><span id="clock"></span><input aria-label="재생 위치" type="range" min="1" max="1240" value="135" id="slider"><select id="rate" aria-label="재생 속도"><option value="1">1×</option><option value="4" selected>4×</option><option value="8">8×</option></select></nav>
+<div class="row" id="jumps" style="justify-content:flex-start">
+<button data-t="1">출발</button><button data-t="121">12초 · 카메라 고장</button><button data-t="240">24초 · 통신 단절 중</button><button data-t="350">35초 · 통신 복구</button><button data-t="450">45초 · 첫 선회</button><button data-t="1070">107초 · 두 번째 선회</button><button data-t="1240">복귀 지점</button></div>
+<div class="footer"><h2>선택한 조건의 평가 결과</h2><p id="aggregate"></p>
+<p>위쪽 그림은 편대 중심을 따라갑니다. 화살표는 기수 방향이고 선은 지난 1.6초의 지상 궤적입니다. 이 코스는 무풍이며 전진 속도는 기수 방향으로 측정했습니다. 카메라가 고장 난 기체도 계속 비행합니다. 잔량은 모의 에너지 값입니다.</p></div>
+</main>
+<script>
+const log=/*DATA*/;
+const $=id=>document.getElementById(id), colors=['#69ebca','#f9c46a','#90bafe','#ee9aba'];
+let playing=false,last=0,carry=0;
+function surface(id){
+ const canvas=$(id),w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio||1;
+ if(canvas.width!==Math.round(w*d)||canvas.height!==Math.round(h*d)){canvas.width=Math.round(w*d);canvas.height=Math.round(h*d)}
+ const g=canvas.getContext('2d');g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);return {g,w,h}
+}
+function draw(){
+ const {frames:f,summary:s}=log[$('mode').value+'-'+$('level').value],k=Number($('slider').value)-1,r=f[k],a=r.slice(4),time=(k+1)/10;
+ const silent=$('mode').value==='silent';
+ $('clock').textContent=time.toFixed(1)+' / 124 s';
+ $('phase').textContent=time===124?'복귀 지점 도달':time>36?'복귀 비행':time>12?'카메라 고장 후 측량':'첫 구역 측량';
+ $('link').textContent=silent?'전 구간 메시지 차단':r[3]?'통신 단절':'통신 가능';
+ $('link').style.color=silent||r[3]?'#ffc57c':'#a2bac5';
+ ['count','dup','sent'].forEach((id,i)=>$(id).textContent=r[i]+(i?'':' / 90'));
+ $('craft').innerHTML=a.map(([lane,cam,batt,v],i)=>'<tr><td style="color:'+colors[i]+'">● '+ 'ABCD'[i]+'</td><td>'+(!cam?'카메라 고장':time>36?'복귀':lane<0?'대기':(lane+1)+'구역')+'</td><td>'+batt.toFixed(1)+'%</td><td>'+v.toFixed(1)+'</td></tr>').join('');
+ $('aggregate').textContent=s.pass+' / '+s.n+'회 통과　·　평균 관측률 '+(100*s.coverage).toFixed(2)+'%　·　최저 전진 속도 '+Number(s.min_forward_mps).toFixed(2)+' m/s　·　후진 '+s.reversed+'건';
+ const {g,w,h}=surface('map'),cx=a.reduce((x,v)=>x+v[4]/4,0),cy=a.reduce((y,v)=>y+v[5]/4,0),scale=Math.min(w/550,h/470);
+ const X=x=>w/2+(x-cx)*scale,Y=y=>h/2+(y-cy)*scale;
+ g.strokeStyle='#1e3642';g.beginPath();
+ for(let x=Math.floor((cx-w/2/scale)/100)*100;X(x)<w;x+=100){g.moveTo(X(x),0);g.lineTo(X(x),h)}
+ for(let y=Math.floor((cy-h/2/scale)/100)*100;Y(y)<h;y+=100){g.moveTo(0,Y(y));g.lineTo(w,Y(y))}
+ g.stroke();g.fillStyle='#a1beca';g.font='12px system-ui';g.fillText('편대 추적   /   격자 100 m',14,21);
+ a.forEach((v,i)=>{
+  const x=X(v[4]),y=Y(v[5]);g.save();g.lineWidth=2;g.strokeStyle=colors[i];g.globalAlpha=.64;g.beginPath();
+  for(let j=Math.max(0,k-16);j<=k;j++){const p=f[j][4+i];g.lineTo(X(p[4]),Y(p[5]))}
+  g.stroke();g.globalAlpha=1;g.fillStyle=colors[i];g.font='bold 13px system-ui';g.fillText('ABCD'[i],x+10,y-12);
+  g.translate(x,y);g.rotate(v[6]);g.beginPath();g.moveTo(13,0);g.lineTo(-9,-8);g.lineTo(-5,0);g.lineTo(-9,8);g.closePath();g.fill();
+  if(!v[1]){g.strokeStyle='#ff856a';g.beginPath();g.arc(0,0,16,0,Math.PI*2);g.stroke()}g.restore()
+ });
+ const {g:m,w:mw,h:mh}=surface('route'),z=Math.min((mw-20)/11000,(mh-16)/2900);
+ const px=p=>mw/2+(p[4]-2400)*z,py=p=>mh/2+(p[5]-950)*z;
+ a.forEach((v,i)=>{
+  m.beginPath();for(let j=0;j<f.length;j+=3){const p=f[j][4+i];m.lineTo(px(p),py(p))}m.strokeStyle='#304956';m.stroke();
+  m.beginPath();for(let j=0;j<=k;j+=2){const p=f[j][4+i];m.lineTo(px(p),py(p))}m.strokeStyle=colors[i];m.stroke();
+  m.beginPath();m.arc(px(v),py(v),3,0,Math.PI*2);m.fillStyle=colors[i];m.fill()
+ });
+}
+function stop(){playing=false;$('play').textContent='재생'}
+function animate(t){
+ if(!playing)return;
+ carry+=(t-last)*Number($('rate').value)/100;last=t;
+ if(carry>=1){$('slider').value=Number($('slider').value)+Math.floor(carry);carry%=1;draw()}
+ if($('slider').value==='1240')stop();else requestAnimationFrame(animate)
+}
+$('play').onclick=()=>{if(playing){stop();return}if($('slider').value==='1240')$('slider').value=1;
+ playing=true;last=performance.now();carry=0;$('play').textContent='멈춤';requestAnimationFrame(animate)};
+for(const b of document.querySelectorAll('[data-t]'))b.onclick=()=>{stop();$('slider').value=b.dataset.t;draw()};
+for(const id of ['mode','level','slider'])$(id).oninput=draw;
+window.addEventListener('resize',draw);draw();
+</script>
+</html>

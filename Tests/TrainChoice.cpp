@@ -162,14 +162,14 @@ static Weights train(Weights w,const char* name,std::ostream& log,int& selected)
 }
 int main(int argc,char** argv)
 {
-	if (argc!=2) { return 2; }
+	if (argc!=2 && argc!=3) { return 2; }
 	const fs::path path(argv[1]);
 	fs::create_directories(path);
 	std::ofstream validation(path/"learning.csv"), test(path/"summary.csv");
 	const auto header="arm,epoch,stress,n,pass,collisions,loss,span_mae_m,tracking_m,min_gap_m,max_excess_m,V,trail,abreast\n";
 	std::ofstream transfer(path/"repeat.csv");
 	validation<<header; test<<header; transfer<<header;
-	std::mt19937 rng(875);
+	std::mt19937 rng(argc==3 ? static_cast<unsigned>(std::stoul(argv[2])) : 875u);
 	Weights start{};
 	for (auto& v:start) { v=std::normal_distribution<double>(0,.25)(rng); }
 	const auto bc=imitate(start,path);

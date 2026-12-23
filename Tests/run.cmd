@@ -15,6 +15,8 @@ cl "%~dp0TacticsTest.cpp" "%SRC%\Tactics.cpp" /Fo"%OUT%\\" /Fe"%OUT%\tactics.exe
 cl "%~dp0CommanderTest.cpp" "%SRC%\Battle.cpp" "%SRC%\Radar.cpp" "%SRC%\Rocket.cpp" "%SRC%\Team.cpp" "%SRC%\Commander.cpp" "%SRC%\Tactics.cpp" "%SRC%\TargetTracker.cpp" "%SRC%\FlightModel.cpp" /Fo"%OUT%\\" /Fe"%OUT%\commander.exe" || exit /b 1
 cl "%~dp0DuelTest.cpp" "%OUT%\Battle.obj" "%OUT%\Radar.obj" "%OUT%\Rocket.obj" "%OUT%\Team.obj" "%OUT%\Commander.obj" "%OUT%\Tactics.obj" "%OUT%\TargetTracker.obj" "%OUT%\FlightModel.obj" /Fo"%OUT%\\" /Fe"%OUT%\duel.exe" || exit /b 1
 cl "%~dp0FormationTest.cpp" "%OUT%\Tactics.obj" /Fo"%OUT%\\" /Fe"%OUT%\formation-test.exe" || exit /b 1
+cl "%~dp0AuditMotion.cpp" "%OUT%\Tactics.obj" "%OUT%\FlightModel.obj" /Fo"%OUT%\\" /Fe"%OUT%\audit-motion.exe" || exit /b 1
+"%OUT%\audit-motion.exe" || exit /b 1
 "%OUT%\formation-test.exe" || exit /b 1
 "%OUT%\test.exe" %* || exit /b 1
 "%OUT%\tracker.exe" || exit /b 1

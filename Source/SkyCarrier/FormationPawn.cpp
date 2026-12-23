@@ -1,5 +1,6 @@
 #include "FormationPawn.h"
 #include "FormationPolicy.h"
+#include "SurveyTeamPolicy.h"
 #include "Camera/CameraComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -59,7 +60,9 @@ FVector AFormationPawn::WorldPoint(const flight::Vec& P) const
 void AFormationPawn::BeginPlay()
 {
 	Super::BeginPlay();
-	bChoice = FParse::Param(FCommandLine::Get(),TEXT("FormationChoice"));
+	bTeam = FParse::Param(FCommandLine::Get(),TEXT("SurveyTeam"));
+	bChoice = !bTeam && FParse::Param(FCommandLine::Get(),TEXT("FormationChoice"));
+	if (bTeam) { Seed = 160000; }
 	if (bChoice) { Seed = 90000; }
 	FParse::Value(FCommandLine::Get(),TEXT("FormationSeed="),Seed);
 	bStress = FParse::Param(FCommandLine::Get(),TEXT("FormationStress"));
@@ -78,6 +81,20 @@ formation::Mode AFormationPawn::ObservationMode() const
 void AFormationPawn::Restart()
 {
 	Course = formation::Course(Seed,bStress);
+	Motion = {};
+	Course.pilot.audit = &Motion;
+	if (bTeam)
+	{
+		Team.reset(Course,Seed,bStress);
+		if (ProtocolIndex==2)
+		{
+			// During a comparison disable precisely the sensor lost in the connected run.
+			auto Baseline = Team;
+			Baseline.negotiate(Course,formation::team::trainedActor,formation::team::Protocol::LocalBids,nullptr,nullptr);
+			for (int I=0;I<formation::Count;++I)
+				if (Baseline.agents[I].role==Baseline.failureLane) { Team.forcedFailure=I; break; }
+		}
+	}
 	if (bChoice) { Survey.reset(Course,Seed,bStress); }
 	Accumulator = 0;
 	bFrozen = false;
@@ -105,8 +122,9 @@ void AFormationPawn::Tick(float DeltaSeconds)
 		for (int32 I=0; I<UE_ARRAY_COUNT(Keys); ++I)
 		{
 			if (!PC->WasInputKeyJustPressed(Keys[I])) { continue; }
-			if (bChoice && I<3) { Selector=I; Restart(); }
-			if (!bChoice) { ModeIndex=I; Restart(); }
+			if (bTeam && I<3) { ProtocolIndex=I; Restart(); }
+			else if (bChoice && I<3) { Selector=I; Restart(); }
+			else if (!bTeam && !bChoice) { ModeIndex=I; Restart(); }
 		}
 	}
 	if (bFrozen || Finished()) { return; }
@@ -116,7 +134,11 @@ void AFormationPawn::Tick(float DeltaSeconds)
 	Accumulator += FMath::Min(double(DeltaSeconds),.25);
 	while (Accumulator >= formation::Dt && !Finished())
 	{
-		if (bChoice)
+		if (bTeam)
+		{
+			Team.advance(Course,formation::team::trainedActor,static_cast<formation::team::Protocol>(ProtocolIndex));
+		}
+		else if (bChoice)
 		{
 			if (Survey.ready(Course))
 			{
@@ -136,12 +158,17 @@ void AFormationPawn::Tick(float DeltaSeconds)
 		Accumulator -= formation::Dt;
 	}
 	Refresh();
-	if (bChoice && Finished())
+	if (bTeam && Finished())
+	{
+		UE_LOG(LogTemp,Display,TEXT("SURVEY_TEAM seed %u mode %d pass %d measured %d returned %d forward %.3f reversed %lld"),
+			Seed,ProtocolIndex,Team.success(Course),Team.observed,Team.returned,Motion.minForward,Motion.reversing);
+	}
+	else if (bChoice && Finished())
 	{
 		UE_LOG(LogTemp,Display,TEXT("SURVEY seed %u model %d pass %d legs %d error %.4f gap %.4f"),
 			Seed,Selector,Survey.pass(Course),Survey.valid,Survey.spanError,Course.stats.gap);
 	}
-	else if (Course.done())
+	else if (Finished())
 	{
 		UE_LOG(LogTemp,Display,TEXT("FORMATION seed %u mode %d success %d shape %.3f clearance %.3f recovery %.3f rejoined %d rejoin %.3f"),
 			Seed,ModeIndex,Course.stats.passed(Mode),Course.stats.shape,Course.stats.clear,Course.stats.recovery,Course.stats.rejoined,Course.stats.rejoin);
