@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Tactics.h"
+#include "FleetPolicy.h"
 
 #include <array>
 #include <random>
@@ -36,6 +37,7 @@ enum class Move
 	Evade,
 };
 constexpr int Moves = 6;
+static_assert(Moves == FleetPolicy::Actions);
 
 /** How fast it does that, a second choice for networks with that many more outputs. */
 constexpr int Paces = 4;
@@ -49,12 +51,15 @@ public:
 	static constexpr int Friends = 3;
 	static constexpr int Seen = 24 + Friends * 8 + 4;
 	static constexpr int Full = Seen + 1; // and the fuel, for networks that choose their speed
+	static constexpr int Aware = Full + 8;
 	using View = std::array<float, Full>;
 
 	/** Replaces the orders of the drones that are in a fight. */
 	void direct(double now, const Vec& home, const std::vector<Pilot>& pilots, const std::vector<Contact>& contacts, std::map<int, Order>& orders, std::mt19937& random);
 
 	const Net* net = nullptr;
+	FleetLink link;
+	void forget(int id) { memory.erase(id); }
 
 	/** What the network made of one drone's situation, for showing. Whoever sets `watch` empties `thoughts`. */
 	struct Thought
@@ -76,11 +81,21 @@ public:
 		float chance; // log, of the pace as well
 		int pace = 0;
 		std::array<float, Friends * 2> beside{}; // how fast the friends in the view chose to be and their fuel, for the critic
+		std::array<float,8> flightState{};
+		std::array<float,Aware> inputs() const
+		{
+			std::array<float,Aware> x{};
+			std::copy(view.begin(),view.end(),x.begin());
+			std::copy(flightState.begin(),flightState.end(),x.begin()+Full);
+			return x;
+		}
 	};
 	bool explore = false;
 	std::array<int, Moves>* histogram = nullptr; // optional count of decisions, before order execution
 	bool maskFriends = false; // ablation: hide the three neighbour slots, preserve legal moves
 	std::vector<Step> log;
+	// Populated only for exploratory fleet rollouts, in lockstep with log.
+	std::vector<FleetPolicy::Exchange> exchanges;
 	std::map<int, double> merit; // for working together: a friend saved, two sides of one target, less for crowding
 
 private:
@@ -89,6 +104,7 @@ private:
 		Move move = Move::Rules;
 		double until = -100;
 		int target = -1, saving = -1, pace = 0;
+		bool joining = false;
 	};
 	std::map<int, Memory> memory;
 };

@@ -127,6 +127,7 @@ void ADrone::Tick(float DeltaSeconds)
 		return;
 	}
 
+	Wing = Now->wing();
 	const flight::Body& Body = *Carrier->Battle->body(Id);
 	const FVector Here = Centimetres(Body.at);
 	Velocity = Centimetres(Body.velocity);

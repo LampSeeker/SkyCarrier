@@ -1,0 +1,26 @@
+{
+  "output": "study02",
+  "seeds": [
+    101,
+    202,
+    303,
+    404,
+    505
+  ],
+  "arms": [
+    "constrained",
+    "reward_only"
+  ],
+  "rounds": 2,
+  "episodes": 4,
+  "seconds": 25,
+  "games": 2,
+  "probe_seconds": 35,
+  "executable_sha256": "ed634d84313760e088275c889d7d233808fd70c81566e8bdb62b4d67022d2294",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+  "evaluation_seeds": [
+    92000000,
+    92000001
+  ]
+}

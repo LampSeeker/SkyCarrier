@@ -2,7 +2,7 @@
 
 Unreal Engine 5.8 C++로 만든 프로젝트다. 4대 편대 비행 학습장과 공중항모 시뮬레이션을 같은 프로젝트에서 실행한다.
 
-[프로젝트 개요](../../README.md) · [편대 학습장](#4대-편대-비행-학습장) · [통신 단절과 복구](#통신-단절과-복구) · [훈련 및 비교](#결과-확인과-재학습) · [비행 모델](#비행-모델)
+[프로젝트 개요](../../README.md) · [단일 모함 방어와 계층형 학습](#단일-모함-방어와-계층형-학습) · [1대1 항모전](#1대1-항모전) · [편대 학습장](#4대-편대-비행-학습장) · [비행 모델](#비행-모델)
 
 ## 처음 실행하기
 
@@ -11,6 +11,9 @@ Unreal Engine 5.8 C++로 만든 프로젝트다. 4대 편대 비행 학습장과
 3. 저장소 루트에서 원하는 실행 명령 하나를 선택한다. 엔진을 다른 위치에 설치했다면 환경 변수 `UE_ROOT`를 해당 엔진 폴더로 설정한다.
 
 ```powershell
+# 모함 한 대와 첫 웨이브, 자동 출격
+.\Start-SkyCarrier-Hierarchy.cmd
+
 # 비전투 편대 학습장과 통신 복구 실험
 .\Start-SkyCarrier.cmd -FormationLab -FormationOutage
 
@@ -66,13 +69,92 @@ Unreal Engine 5.8 C++로 만든 프로젝트다. 4대 편대 비행 학습장과
 
 표적 위치는 드론마다 `TargetTracker`가 가상 카메라와 InEKF로 추정한다. 사격은 추정 위치로 나가므로 추적이 나쁘면 빗나간다. 기관총탄은 한 발씩 날아간다. 쏜 드론의 속도를 물려받고 공기 저항과 중력을 받으므로 드론은 표적이 갈 곳을 앞질러 겨눈다. 편대 지휘와 화면의 적 표시는 항모의 AESA 레이더(`Radar.cpp`)가 추적한 것만 쓴다. 전 방향을 0.2초마다 훑고, 25km까지는 거의 놓치지 않으며 40km로 갈수록 늦게 잡힌다. 신호가 4초 끊기면 추적을 잃는다. 각도 오차 0.05도와 거리 오차 10m는 워썬더 AN/APG-81 값을 참고했고, 나머지는 게임에 맞춘 값이다. 산에 가리는 것과 전파 방해는 없다.
 
+## 단일 모함 방어와 계층형 학습
+
+계층형 실행기는 모함 한 대와 첫 웨이브로 시작한다. 모함이 자동으로 발진 여부를 판단한다. `T`로 다음 웨이브를 호출하고 `R`로 귀환과 자동 출격 일시 중지를 전환한다. `-ManualLaunch`를 주면 `Space`로 직접 발진시킨다. 두 모함을 배치하려면 `-Duel`을 추가한다.
+
+| 경로 | 역할 |
+|---|---|
+| [Source/SkyCarrier](Source/SkyCarrier) | 언리얼 게임, 계층형 정책 추론, 비행 물리, 공통 웨이브 생성 |
+| [Training/CarrierScenario.h](Training/CarrierScenario.h) | 화면 없이 단일 모함 또는 대결을 실행하는 시뮬레이터 |
+| [Training/Hierarchy](Training/Hierarchy) | 커리큘럼, PPO, 체크포인트, 학습 진입점 |
+| [Tests](Tests) | 회귀 테스트, 비교 실험, 이전 학습 도구와 공용 수치 코드 |
+| `Intermediate/TrainingHierarchy` | 로컬 빌드, 모델 및 실험별 기록 |
+
+프로젝트를 빌드한 뒤 저장소 루트에서 아래 명령 중 하나를 실행한다.
+
+```powershell
+.\Start-SkyCarrier-Hierarchy.cmd
+.\Start-SkyCarrier-Hierarchy.cmd -FlightSeed=41 -PeerDelay=2 -PeerLoss=0.1
+.\Start-SkyCarrier-Hierarchy.cmd -Duel
+```
+
+- 실행기는 `-FleetModel=파일경로`를 우선한다. 생략하면 아래 표의 배포 경로와 학습 폴더에서 차례로 `fleet.txt`를 찾는다. 모델이 없거나 읽기에 실패하면 HUD에 `HMARL 초기 정책`이 나온다. `H`로 모함 자동 조종을 전환한다.
+- `-FlightSeed`는 바람과 기체 특성 편차를 재현한다. 전투 전체의 난수는 별도다. `-PeerDelay`의 단위는 메시지 전송 주기이며 `-PeerLoss`는 송신 패킷별 손실 확률이다. `-NoPeerMessages`는 학습된 메시지만 끈다.
+- HUD의 위험 횟수는 보정 전 경로가 기준을 벗어난 예측 횟수다. 한 경로가 여러 항목에 집계될 수 있다. 사격 보류는 발사 직전 검사에 걸린 횟수다. 실제 접촉 시간은 평가 CSV에서 확인한다.
+- 드론은 60Hz로 게임용 6자유도 모델을 적분하고 2초 앞까지 후보 경로를 비교한다. `-LegacyFlight`로 기존 비행 모델을 선택한다. 서울 지형은 조회된 높이에 180m를 더한 값과 1,000m 중 높은 쪽을 기준으로 쓴다. 지형 데이터가 없거나 `-NoTerrainSafety`를 쓰면 1,000m만 적용한다. 개별 건물 회피는 보장하지 않는다.
+
+### 학습과 재개
+
+| 모드 | 학습 옵션 | 배포 경로 | 학습 폴더 |
+|---|---|---|---|
+| 단일 모함 방어 | 기본 | `Saved/Hierarchy/defense` | `Intermediate/TrainingHierarchy/defense` |
+| 두 모함 대결 | 첫 인수 `--duel` | `Saved/Hierarchy` | `Intermediate/TrainingHierarchy/run` |
+
+1~6단계는 수평 비행, 실속 회복, 지형 회피, 교차 비행, 편대 합류, 통신 장애 순이다. 단일 모함 7단계는 게임의 1번 웨이브, 8단계는 3번 웨이브에 기체 편차와 통신 장애를 적용한다. 학습은 에피소드당 웨이브 하나를 실행한다. 대결 모드의 7·8단계에서는 상대 모함도 발진한다. 첫 라운드와 이후 짝수 라운드에 검증하며, 연속 두 번 통과하면 다음 단계로 넘어간다.
+
+```powershell
+# 40라운드, 라운드당 12회, 최대 180초, 기존 정책에서 1단계 시작
+.\unreal\SkyCarrier\Training\train_hierarchy.cmd 40 12 180 --warm 1
+# 마지막으로 저장한 라운드 이후 20라운드 추가
+.\unreal\SkyCarrier\Training\train_hierarchy.cmd --resume 20
+# 기존 두 모함 대결의 체크포인트 재개
+.\unreal\SkyCarrier\Training\train_hierarchy.cmd --duel --resume 20
+```
+
+기존 `Tests/train_hierarchy.cmd`도 같은 실행기로 연결된다. 이전 버전의 체크포인트는 `--duel`로 재개한다. 새 학습은 같은 모드의 진행 기록을 덮어쓴다. 실험을 분리하려면 시작과 재개 때 같은 `$env:SKY_HIERARCHY_RUN` 절대 경로를 지정한다. 별도 폴더의 정책은 게임에서 `-FleetModel`로 선택한다.
+
+| 파일 | 용도 |
+|---|---|
+| `checkpoint.txt` | 학습 재개용 정책, 중앙 Critic, Adam 상태, 제약 계수, 난수 상태, 단계와 검증 기록 |
+| `latest.txt`, `stage-N.txt` | 최신 정책과 단계 통과 시점의 추론용 정책. 초기 파일로 주면 새 학습을 시작한다 |
+| `fleet.txt` | 7단계 이후 안전 기준을 통과하고 비교 평가에서 개선된 정책. 선정되지 않으면 이전 파일을 유지한다 |
+| `training.csv` | 비용, 제약 계수, 연속 통과 횟수와 첫 번째 미통과 사유 |
+| `holdout.csv` | 별도 시드에서 메시지 사용과 차단을 비교한 기록. 선정 정책이 없으면 최신 정책을 평가한다 |
+
+`--warm` 대신 `--scratch`를 주면 신경망 가중치를 무작위로 초기화한다. 비행 제약과 게임 규칙은 유지된다. 재개는 완료한 라운드 단위이며 실행 도중 수집하던 에피소드는 다시 계산한다.
+
+### 계층형 비교 실험 재현
+
+저장소 루트에서 실행한다. Python 표준 라이브러리와 위에서 설정한 C++ 빌드 환경을 사용한다. 아래 출력 폴더는 새 경로여야 한다.
+
+```powershell
+$sky = ".\unreal\SkyCarrier"
+& "$sky\Training\train_hierarchy.cmd" --build
+python -B "$sky\Tests\test_hierarchy_report.py"
+python -B "$sky\Tests\hierarchy_study.py" "$sky\Intermediate\TrainingHierarchy\my-study"
+```
+
+기본 실험은 7단계에서 시작해 시드 5개와 학습 조건 2개를 짝지어 실행한다. 2라운드씩 학습하고 각 모델의 최신 가중치로 7·8단계에서 네 가지 실행 방식을 비교한다. 실험은 게임용 기본 경로와 분리된다. `--arms constrained reward_only scratch curriculum`으로 무작위 초기화와 1단계 출발 조건을 추가할 수 있다. 커리큘럼은 단계별 에피소드 길이가 달라 라운드 수를 맞춰도 총 비행 시간이 다를 수 있다.
+
+기본 학습과 평가는 각각 최대 180초다. [기존 두 모함 비교 실험](Tests/policies/hierarchy-study/README.md)의 시간 설정은 `--duel --seconds 25 --probe-seconds 35`다. 통계만 다시 계산할 때는 `python -B "$sky\Tests\hierarchy_report.py" "$sky\Intermediate\TrainingHierarchy\my-study"`를 사용한다. 한 학습 폴더에서 `train_hierarchy.cmd --benchmark 2 180`을 실행하면 `benchmark.csv`를 갱신한다. 대결은 `--duel --benchmark 2 180`을 사용한다.
+
+Unreal Insights에서 `-trace=cpu,frame`으로 기록한 트레이스를 열고 `SkyCarrier_`를 검색하면 시뮬레이션, 판단, 전술·메시지, 경로 예측, 기체 간격 검사, 비행, 지형 조회 구간을 확인할 수 있다. 하위 구간은 상위 구간 시간에 포함된다.
+
 ## 1대1 항모전
 
-저장소 루트에서 `.\Start-SkyCarrier.cmd -Duel -RobustStack -RulePilot`으로 실행한다. 18km 앞에 붉은 아스널 버드가 나타난다. 두 항모 모두 드론 80대를 싣고, 상대 선체를 먼저 0으로 만들면 이긴다. `-Duel`만 붙이면 우리 드론도 규칙으로 움직인다.
+서울 상공에서 모함이 직접 출격을 결정하고 편대에 임무를 내리는 모습을 보려면 저장소 루트의 `Start-SkyCarrier-Fleet.cmd`를 더블클릭하거나 아래 명령을 실행한다. 18km 앞에 상대 항모가 나타난다. 두 항모 모두 드론 80대를 싣고, 상대 선체를 먼저 0으로 만들면 이긴다.
+
+```powershell
+.\Start-SkyCarrier.cmd -Duel -JointStack
+```
+
+키를 누르지 않아도 약 6초 뒤 모함이 첫 출격을 판단한다. 왼쪽에는 모함의 출격·대기 횟수와 드론의 메시지 수신 수가 표시된다. '선택 변화'는 동일한 관측과 임무를 두고 메시지를 반영했을 때 최우선 행동이 달라진 횟수다. 교전이 시작되기 전에는 0일 수 있다. 편대별 임무는 오른쪽에서 확인한다.
 
 | 입력 | 동작 |
 |---|---|
-| Space | 드론 8대 출격 |
+| Space | 수동으로 최대 8대 추가 출격 |
+| R | 전체 귀환과 자동 출격 일시 중지. 다시 누르면 귀환 해제 |
 | 1~0, F | 고른 편대로 적 항모 공격. 편대를 고르지 않으면 전체 |
 | V | 자동. 가까이 온 적 드론을 요격한다 |
 | Enter | 승패가 난 뒤 다시 시작 |
@@ -82,6 +164,35 @@ Unreal Engine 5.8 C++로 만든 프로젝트다. 4대 편대 비행 학습장과
 - 공격 중인 편대는 항모를 지키지 않는다. 모두 보내면 우리 항모가 빈다.
 - 적 함장은 `Captain.h`의 규칙이다. 14초마다 8대씩, 최대 40대까지 띄우고 편대를 번갈아 공격과 방어에 쓴다. 13km까지 다가온 뒤 옆을 보이며 돈다.
 - 적 드론은 학습된 정책을 쓰지 않는다. 우리 쪽 전술망도 항모 공격은 배운 적이 없다. 공격 비행은 웨이브의 적 공격기와 같은 규칙이다.
+
+### 모함 지휘와 드론 간 통신
+
+- `-Duel -JointStack`에서 모함은 레이더 접촉 수, 비행 중인 드론 수, 재고와 선체 상태 등을 보고 출격과 대기 중 하나를 고른다. 한 번에 최대 8대, 자동 출격으로 유지하는 상한은 40대다. 출격 후 14초, 대기 후 2초 뒤 다시 판단한다. 수동 명령은 우선 적용된다.
+- 지휘관은 2초마다 편대별로 모함 호위, 특정 적 그룹 요격, 자율 판단을 배정한다. 이 임무는 드론의 표적 후보와 전술망 행동 점수에 반영된다. 미사일 방어와 발사 조건은 기존 게임 규칙을 따른다.
+- 드론은 자신과 주변 기체의 상태를 같은 시점에 읽는다. 각 기체는 연료, 손상, 속도, 역할 등을 4차원 벡터로 압축한다. 수신 기체는 가까운 아군 최대 3대의 메시지에 어텐션 가중치를 적용해 여섯 행동의 점수를 보정한다. `-NoPeerMessages`를 추가하면 이 경로만 차단한다. 기존 주변 관측과 모함 지시는 유지된다.
+- `-ManualLaunch`로 자동 출격을 끌 수 있다. `-Duel -JointStack -LegacyJoint`는 기존 JointStack과 규칙 기반 출격을 사용한다. `-Duel`만 쓰면 출격과 드론 전술 모두 규칙 기반이다. 일반 웨이브의 `-JointStack`은 기존 정책을 유지한다.
+
+저장소 루트에서 `.\unreal\SkyCarrier\Tests\train_fleet.cmd`를 실행하면 기존 MAPPO 전술망과 PPO 조종망을 고정하고 출격, 편대 배정, 임무별 행동 보정, 메시지 송수신의 가중치 161개를 함께 학습한다. 매 라운드 같은 시드를 공유하는 8쌍의 후보를 양방향으로 변형해 평가하고 진화전략과 Adam으로 갱신한다. 24라운드 중 검증 비용이 가장 낮았던 4라운드 결과를 채택했다. 새 실행 결과는 `Intermediate/TrainingFleet/run`에 저장되며 게임에는 [선택한 가중치](Tests/policies/fleet/fleet.txt)가 빌드 시 포함된다.
+
+아래 수치는 학습과 검증에서 제외한 기본 항모전 16개 시드의 첫 105초를 같은 조건에서 비교한 결과다. 비용은 초계 규모 오차, 호위·요격 분담 여부, 선체 피해, 기체 손실과 출격 소모를 합한 값으로 낮을수록 좋다. 분담은 적 그룹이 있고 활동 중인 편대가 둘 이상인 시점에 호위와 요격이 동시에 배정된 비율이다.
+
+| 구성 | 평균 비용 | 분담 표본 | 평균 잔여 선체 / 100 |
+|---|---:|---:|---:|
+| 모함 지휘와 통신 | 0.3504 | 1,296 / 1,328 | 96.88 |
+| 드론 간 메시지 차단 | 0.3759 | 1,296 / 1,328 | 96.85 |
+| 기존 JointStack과 규칙 출격 | 0.4331 | 0 / 1,328 | 98.64 |
+
+통신을 켰을 때 13,040번 중 2,195번의 행동 선택이 바뀌었다. 메시지를 차단했을 때보다 비용이 낮았던 시드는 16개 중 9개였다. 평균 비용 차이는 0.0255이고 같은 시드끼리 구한 차이의 표준오차는 0.0222다. 분담 조건이 비용에 직접 포함되며 기존 구성의 잔여 선체가 더 높았다. 이 실험으로 장기 생존성이나 승률 향상을 판단할 수는 없다. [학습 기록](Tests/policies/fleet/training.csv)과 [모드별 평가 원본](Tests/policies/fleet/episodes.csv)에는 상대 탑재량을 바꾼 24개 시드도 포함되어 있다.
+
+언리얼에서 확인하려면 한 번에 한 창씩 아래 명령을 실행한다. 첫 번째 테스트는 자동 출격과 교신을 검사한 뒤 `Saved/Shots/fleet_seoul.png`를 남긴다. 두 번째는 통신을 끄고 메시지 수신과 선택 변화가 모두 0인지 확인한다. 세 번째는 전체 귀환 중 증원이 멈추고 귀환 해제 후 출격이 재개되는지 확인한다.
+
+```powershell
+.\Start-SkyCarrier-Fleet.cmd -ExecCmds="Automation RunTests SkyCarrier.Fleet;Quit"
+.\Start-SkyCarrier-Fleet.cmd -NoPeerMessages -ExecCmds="Automation RunTests SkyCarrier.Fleet;Quit"
+.\Start-SkyCarrier-Fleet.cmd -ExecCmds="Automation RunTests SkyCarrier.AutoLaunch;Quit"
+```
+
+### 기존 항모전 비교
 
 `Tests/DuelTest.cpp`가 두 항모를 같은 비행 모델로 움직여 화면 없이 끝까지 싸운다. `.\Tests\run.cmd`에 포함된다. 2026-12-23에 우리 쪽도 적 함장처럼 출격시켜 구성마다 64전을 치렀다. 마지막 줄 말고는 카메라를 껐다.
 
@@ -134,7 +245,7 @@ JointStack의 전술망은 행동 여섯 가지만 고르고 속도는 규칙이
 - 전투 보상은 전술망 학습에 쓴 전투 점수 식(`Tests/TrainTeam.cpp`)을 지금 상황에 적용한 값이다. 격추 비율에서 드론 손실 비율의 0.5배와 선체 손상의 0.7배를 빼고, 항모전에서는 적 선체 손상의 0.7배를 더한다.
 - 아래 기록에는 드론이 행동을 바꾼 시각과 새 행동의 확률이 최근 것부터 쌓인다. 교전 중인 드론 밑에도 고른 행동과 확률이 붙고, PaceStack이면 고른 속도도 나온다.
 
-보기에는 `.\Start-SkyCarrier.cmd -Duel -JointStack`이 가장 좋다. 항모전에서 기록한 12,351번의 결정이 정면 68%, 엄호 23%, 규칙 7%, 측면 3%로 나뉜다. RobustStack과 ScratchStack은 같은 조건에서 매번 정면만 골라 그래프가 거의 움직이지 않는다.
+모함 지휘와 통신을 추가하기 전의 JointStack은 항모전에서 기록한 12,351번의 결정이 정면 68%, 엄호 23%, 규칙 7%, 측면 3%로 나뉘었다. RobustStack과 ScratchStack은 같은 조건에서 매번 정면만 골라 그래프가 거의 움직이지 않았다.
 
 ## 화면 표시
 

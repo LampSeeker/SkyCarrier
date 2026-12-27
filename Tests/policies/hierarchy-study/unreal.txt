@@ -1,0 +1,8 @@
+SkyCarrier.Fleet hmarl
+[2026.12.24-01.28.33:043][885]LogTemp: Display: FLEET sorties 2 holds 0 decisions 100 delivered 300 changed 4
+[2026.12.24-01.28.33:047][887]LogAutomationController: Display: Test Completed. Result={Success} Name={Fleet} Path={SkyCarrier.Fleet}
+[2026.12.24-01.28.33:050][888]LogAutomationCommandLine: Display: **** TEST COMPLETE. EXIT CODE: 0 ****
+SkyCarrier.Fleet silent
+[2026.12.24-01.29.13:755][885]LogTemp: Display: FLEET sorties 2 holds 0 decisions 100 delivered 0 changed 0
+[2026.12.24-01.29.13:757][887]LogAutomationController: Display: Test Completed. Result={Success} Name={Fleet} Path={SkyCarrier.Fleet}
+[2026.12.24-01.29.13:759][888]LogAutomationCommandLine: Display: **** TEST COMPLETE. EXIT CODE: 0 ****

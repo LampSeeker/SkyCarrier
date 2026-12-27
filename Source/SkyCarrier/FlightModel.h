@@ -31,6 +31,8 @@ struct Quat
 	Vec unrotate(const Vec& v) const;
 };
 
+Quat turned(const Quat& q, const Vec& rates, double seconds);
+
 /** What the pilot asks the flight computer for. */
 struct Command
 {

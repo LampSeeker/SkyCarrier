@@ -2,6 +2,8 @@
 #include "Lab.h"
 #include "ControlPPO.h"
 #include "RobustLab.h"
+#include "Duel.h"
+#include "../Training/Hierarchy/FlightCurriculum.h"
 
 #include <cstdio>
 #include <thread>
@@ -48,6 +50,108 @@ static Score play(int own, int enemies, Plan plan, int games)
 
 int main(int argc, char** argv)
 {
+	{
+		Ship carrier;
+		carrier.velocity = {150,0,0};
+		carrier.rates = {.04,0,0};
+		const Vec station{0,500,210};
+		check("rising station speed includes carrier roll",carrier.velocityAt(station).z,19.999,20.001);
+		const Vec future = carrier.velocity + turned(carrier.attitude,carrier.rates,1.).rotate(station);
+		check("rotating envelope follows fixed station",length(carrier.envelopePoint(future,1.)-carrier.envelopePoint(station)),0,1.e-9);
+		bool mirrored = true;
+		for (int i = 0; i < Formation; i += 2)
+		{
+			const auto left = baySlot(i), right = baySlot(i+1);
+			mirrored &= left.position.y < 0 && left.position.y == -right.position.y &&
+				left.position.x == right.position.x && left.position.z == right.position.z && left.up.z > 0;
+		}
+		check("all launch bays are mirrored",mirrored,1,1);
+		for (const unsigned seed : {92000007u, 92000009u, 92000011u})
+		{
+			lab::CarrierScenario game(lab::Scenario::Defense, seed, 0, true);
+			game.b.useHierarchy();
+			game.counting = false;
+			game.b.safety.weather(seed, 1.05);
+			game.sails[0].wind = game.b.safety.wind;
+			for (int tick = 0; tick < 2250; ++tick) { game.step(1./30); }
+			const auto& costs = game.b.safety.costs;
+			check("deck clearance test has eight launches", game.sent[0], 8, 8);
+			check("deck clearance test measures sustained flight", costs.exposure, 400, 600);
+			check("formation clears carrier, peers and terrain",
+				costs.hullContact + costs.overlap + costs.terrain, 0, 0);
+		}
+		for (int stage : {7,8})
+		{
+			lab::CarrierScenario game(lab::Scenario::Defense, 41, 0, true);
+			game.b.useHierarchy();
+			hierarchy_training::Course course(game,stage,41,false);
+			const int expected = stage == 7 ? 8 : 12;
+			check("defense starts with the game wave", game.b.count(true), expected, expected);
+			check("no rival carrier in defense", !game.b.hierarchy->hasRival && !game.over(), 1, 1);
+			for (int tick = 0; tick < 450; ++tick) { game.step(1./30); }
+			check("defense launches from the player carrier", game.sent[0], 1, 40);
+			check("no opponent bay releases in defense", game.sent[1], 0, 0);
+			bool validTasks = true;
+			for (int id : game.ids)
+			{
+				const auto* d = game.b.drone(id);
+				if (d && game.b.commander.assigned(d->wing()) == Mission::Strike) { validTasks = false; }
+			}
+			check("no strike against a missing carrier", validTasks, 1, 1);
+		}
+		for (int stage : {5,6})
+		{
+			const unsigned seed = 82000000 + stage*10000;
+			lab::Duel game(seed,0,true);
+			game.b.useHierarchy();
+			hierarchy_training::Course course(game,stage,seed,false);
+			for (int i = 0; i < 450; ++i)
+			{
+				if (i%30 == 0) { course.tick(game); }
+				game.step(1./30);
+			}
+			const auto& f = game.b.safety.costs;
+			check("formation measured all eight drones",f.exposure,119.,121.);
+			check("formation stays clear of hull and peers",f.hullContact+f.overlap,0,0);
+		}
+	}
+	{
+		Battle b(42);
+		b.useFleet();
+		check("fleet disabled outside duel dispatch", b.dispatch(10, 80, 0, 100), 0, 0);
+		b.startDuel({});
+		check("deck preparation", b.dispatch(5, 80, 0, 100), 0, 0);
+		check("first learned launch", b.dispatch(1, 80, 0, 100), 8, 8);
+		check("queue reserved", b.dispatch(15, 8, 8, 100), 0, 0);
+		check("no depleted launches", b.dispatch(1, 0, 0, 100), 0, 0);
+		check("no launches after loss", b.dispatch(1, 8, 0, 0), 0, 0);
+		check("partial bay", b.dispatch(1, 3, 0, 100), 3, 3);
+		auto& link = b.team.link;
+		auto resting = link;
+		auto busy = link;
+		check("hold with a patrol in the air", resting.dispatch(20, 8, 72, 0, 0, 100), 0, 0);
+		check("reinforce in an active game", busy.dispatch(20, 8, 72, 0, 24, 100), 8, 8);
+		std::vector<Pilot> squad{ {1, {}, {150,0,0}}, {2, {}, {160,0,0}}, {3, {}, {160,0,0}} };
+		std::map<int,Order> orders{ {1,{}}, {2,{}}, {3,{}} };
+		const auto predict = [&](bool silent)
+		{
+			link.silent = silent;
+			link.broadcast(squad,orders);
+			std::array<float,Moves> logits{};
+			link.condition(squad[0], {&squad[1], &squad[2]}, 2, (1<<Moves)-1, logits.data());
+			return logits;
+		};
+		const auto before = predict(false);
+		const auto muted = predict(true);
+		squad[1].fuel = .1;
+		check("peer state changes message", before != predict(false), 1, 1);
+		check("blocked peer state does not leak", muted == predict(true) && link.packets.empty(), 1, 1);
+		std::set<int> group{17};
+		squad[0].targets = &group;
+		check("assignment reaches actor even when peer channel is off", muted != predict(true), 1, 1);
+		b.useJointStack();
+		check("legacy stack clears link", !link.enabled, 1, 1);
+	}
 	std::puts("the player's orders");
 	{
 		// Two groups of six far out, ahead and to the right, against three wings.

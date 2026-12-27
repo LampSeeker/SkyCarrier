@@ -65,6 +65,8 @@ public:
 	static constexpr int32 Wings = flight::Formation / 8;
 	int32 Selected = -1; // wing the player's orders go to, -1 for all
 	bool bRecall = false;
+	bool bAutoLaunch = false;
+	bool bAutoHelm = false;
 	bool bInterceptLab = false;
 	float Throttle = 0.4f;
 	TUniquePtr<flight::FlightModel> Flight;
@@ -85,6 +87,9 @@ private:
 	void Fly(float DeltaSeconds);
 	void ReleaseOne();
 	void Fight(float DeltaSeconds);
+	void UpdateTerrain();
+	TMap<FIntPoint, FVector2D> TerrainCells; // height in metres, sample expiry
+	int32 TerrainCursor = 0;
 	void ShowMissile(int32 Id);
 	void ShowGun(const FVector& End);
 	void ShowRounds();

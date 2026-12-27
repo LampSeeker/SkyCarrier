@@ -41,6 +41,9 @@ struct Pilot
 	const std::set<int>* targets = nullptr; // contacts the commander prefers for its wing, an empty set keeps it with the ship
 	double reach = 1; // how much further out than usual it may go
 	double fuel = 1;  // share of a full tank
+	Vec station{}; // local formation objective for hierarchy workers
+	bool joining = false;
+	std::array<float,8> flightState{};
 };
 
 struct Contact
@@ -55,6 +58,8 @@ struct Order
 	int target = -1;  // contact to track and shoot, if any
 	Vec point, pace;  // where to go and the speed to match there, pace is unused for a pursuit
 	double speed = 0; // m/s to do it at, 0 leaves that to the rules
+	double joinGain = 1;
+	Vec stationOffset{};
 };
 
 class Tactics
@@ -108,6 +113,9 @@ struct Attitude
 	Vec nose;            // set from the velocity in the first step
 	Vec wing{ 0, 0, 1 }; // up for whoever sits in it
 	double roll = 0, pitch = 0; // rad/s
+	double yaw = 0;
+	Vec controls{}; // normalized aileron, elevator and rudder
+	double engine = 0, brake = 0;
 };
 
 // Optional diagnostics sampled inside the flight integrator, before any camera transform.

@@ -4,6 +4,8 @@
 #include "Radar.h"
 #include "Rocket.h"
 #include "Team.h"
+#include "Hierarchy.h"
+#include "FlightSafety.h"
 
 #include <array>
 #include <memory>
@@ -25,12 +27,16 @@ struct Ship
 	Vec at, velocity;
 	Quat attitude;
 	bool shield = false, guns = true;
+	Vec rates{}; // angular velocity in the carrier's body frame, rad/s
 	/** Half axes and centre of the shield, which drones also keep out of. */
 	static constexpr Vec Envelope{ 170, 740, 170 }, EnvelopeCentre{ -10, 0, 25 };
 
 	Vec place(const Vec& local) const { return at + attitude.rotate(local); }
+	Vec velocityAt(Vec world) const { return velocity + cross(attitude.rotate(rates),world-at); }
+	Vec envelopePoint(Vec world, double ahead = 0.) const;
 	/** Below 1 is inside the envelope. */
 	double envelope(const Vec& world) const;
+	double sweptEnvelope(Vec from, Vec to) const;
 };
 
 struct Body
@@ -67,7 +73,14 @@ struct Drone
 	double fuel = 1;     // share of a full tank, only the ship fills it up again
 	bool low = false;    // just enough left to get home
 
-	int wing() const { return hostile ? 0 : slot % Formation / 8; }
+	int assignedWing = -1, consent = 3;
+	Mission objective = Mission::Auto;
+	Airframe airframe{};
+	Vec previousAt{};
+	bool measurable = false, clearOfBay = false;
+	bool unsafePlan = false;
+	double consentUntil = 0;
+	int wing() const { return hostile ? 0 : assignedWing >= 0 ? assignedWing : slot % Formation / 8; }
 	/** Two of every eight stay with the ship, to be there when a missile comes. */
 	bool guard() const { return !hostile && slot % 8 >= 6; }
 };
@@ -178,6 +191,22 @@ public:
 	void useLearnedStack();
 	void usePaceStack(); // JointStack taught to choose its speed as well
 	void useJointStack();
+	void useFleet(const FleetPolicy& weights, bool silent = false);
+	void useFleet(bool silent = false);
+	std::unique_ptr<Hierarchy> hierarchy;
+	FlightSafety safety;
+	// Optional offline lesson. The game always follows the live commander.
+	struct Lesson
+	{
+		virtual Vec target(int slot, double time, Vec at, Vec normal) const = 0;
+	protected:
+		~Lesson() = default;
+	};
+	const Lesson* lesson = nullptr;
+	void placeForLesson(int id, Vec at, Vec velocity, Vec nose);
+	void useHierarchy(const FleetModel* model = nullptr, bool silent = false);
+	void navigate(double seconds, int stock, int pending, double hull, double helm);
+	int dispatch(double seconds, int stock, int pending, double hull);
 	void useScratchStack();
 	void useRobustStack();
 	std::vector<Event> events; // of the last step
@@ -193,13 +222,20 @@ public:
 
 private:
 	struct World;
+	double residual = 0;
+	void stepWorld(double seconds);
 	void decide();
+	void regroup();
 	void block();
 	void engage();
 	void chase(double seconds); // the interceptors
 	void fly(double seconds);
+	void integrate(Vec& at, Vec& velocity, Attitude& attitude, const Drone& drone,
+		Vec desired, double dt, double hard, ControlTrace* trace, bool preview, double offset = 0);
+	void auditFlight(double seconds);
 	void home(double seconds); // the missiles
 	void trigger(int id, Drone& d, const Body& b, const Vec& target, const Vec& targetVelocity, bool hull);
+	bool clearGameShot(int id, const Drone& d, Vec from, Vec to);
 	void hit(double seconds); // the gun rounds
 	void defend(double seconds);
 	Vec wanted(int id, Drone& d, const Body& b);
@@ -207,7 +243,7 @@ private:
 	 * Model predictive control: flies the next two seconds through the real flight model, first the way it wants to go,
 	 * then other manoeuvres if that comes too close to somebody, and keeps the cheapest.
 	 */
-	void foresee(int id, Drone& d, const Body& b, const Vec& desired, double hard);
+	void foresee(int id, Drone& d, const Body& b, const Vec& desired, double hard, double elapsed);
 	double roll() { return std::uniform_real_distribution<>(-1, 1)(random); }
 
 	std::unique_ptr<World> world;

@@ -223,6 +223,76 @@ bool FInterceptTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSkyFleetTest, "SkyCarrier.Fleet", EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FSkyFleetTest::RunTest(const FString&)
+{
+	const bool Duel = FParse::Param(FCommandLine::Get(), TEXT("Duel"));
+	if ((!Duel && !FParse::Param(FCommandLine::Get(), TEXT("Hierarchy"))) || !FParse::Param(FCommandLine::Get(), TEXT("JointStack")))
+	{
+		AddInfo(TEXT("Use -Hierarchy -JointStack or -Duel -JointStack"));
+		return true;
+	}
+	ACarrier* Ship = FindShip();
+	if (!TestNotNull("carrier possessed", Ship) ||
+		!TestTrue("learned fleet loaded", Ship->Battle->team.link.enabled && Ship->bAutoLaunch)) { return false; }
+	TestEqual("rival only in duel", Ship->Rival != nullptr, Duel);
+	if (!Duel)
+	{
+		TestTrue("initial wave active", Ship->Wave > 0 && Ship->Battle->count(true) > 0);
+		TestTrue("single carrier hierarchy", Ship->Battle->hierarchy && !Ship->Battle->hierarchy->hasRival);
+	}
+	const bool Silent = FParse::Param(FCommandLine::Get(), TEXT("NoPeerMessages"));
+	Until(this, TEXT("autonomous fleet active"), 120, [Ship, Silent]
+	{
+		const auto& Link = Ship->Battle->team.link;
+		return Ship->Outcome || (Link.sorties >= 2 && Link.decisions >= 100 && (Silent || Link.changed > 0));
+	});
+	Do([this, Ship, Silent]
+	{
+		const auto& Link = Ship->Battle->team.link;
+		TestTrue("automatic sorties", Link.sorties >= 2);
+		TestTrue("worker actions", Link.decisions >= 100);
+		TestTrue("message ablation", Silent ? Link.deliveries == 0 && Link.changed == 0 : Link.deliveries > 0 && Link.changed > 0);
+		UE_LOG(LogTemp, Display, TEXT("FLEET sorties %d holds %d decisions %d delivered %d changed %d"),
+			Link.sorties, Link.holds, Link.decisions, Link.deliveries, Link.changed);
+	});
+	Shot(Silent ? TEXT("fleet_silent") : TEXT("fleet_seoul"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSkyAutoLaunchTest, "SkyCarrier.AutoLaunch", EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FSkyAutoLaunchTest::RunTest(const FString&)
+{
+	if (!FParse::Param(FCommandLine::Get(), TEXT("Duel"))) { AddInfo(TEXT("Use -Duel")); return true; }
+	ACarrier* Ship = FindShip();
+	if (!TestNotNull("carrier possessed", Ship)) { return false; }
+	if (FParse::Param(FCommandLine::Get(), TEXT("ManualLaunch")))
+	{
+		TestFalse("manual override", Ship->bAutoLaunch);
+		return true;
+	}
+	TestTrue("automatic launch enabled", Ship->bAutoLaunch);
+	Until(this, TEXT("friendly wing launched without input"), 30, [] { return Count(false) >= 8; });
+	Do([this,Ship]
+	{
+		TestTrue("friendly bays released a wing", Ship->Stock <= ACarrier::MaxStock - 8);
+		Ship->Recall(true);
+	});
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Ship, Start = -1., Bays = 0]() mutable
+	{
+		const double Now = Ship->GetWorld()->GetTimeSeconds();
+		if (Start < 0) { Start = Now; Bays = Ship->Stock; }
+		if (Now - Start < flight::Captain::Period + 2) { return false; }
+		TestTrue("recall prevents reinforcement", Ship->Stock >= Bays);
+		Ship->Recall(false);
+		return true;
+	}));
+	Until(this, TEXT("automatic launch resumes"), 40, [] { return Count(false) >= 16; });
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDuelTest, "SkyCarrier.Duel", EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
 
 bool FDuelTest::RunTest(const FString&)

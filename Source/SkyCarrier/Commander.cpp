@@ -36,6 +36,18 @@ std::vector<Threat> groups(const Vec& home, const std::vector<Contact>& contacts
 	return all;
 }
 
+std::vector<Raider> carrierWave(int wave, std::mt19937& random)
+{
+	const Plan plan = wave < 3 ? Plan::Mass : Plan(random() % Plans);
+	auto arrivals = raid(plan, std::min(6 + wave * 2, 30), random);
+	for (auto& arrival : arrivals)
+	{
+		const Vec horizontal{arrival.at.x, arrival.at.y, 0};
+		arrival.at = arrival.at + horizontal * (Tactics::Forward / length(horizontal));
+	}
+	return arrivals;
+}
+
 void Commander::order(int wing, Mission mission, int focus)
 {
 	wishes.erase(wing);
@@ -60,6 +72,7 @@ Mission Commander::mission(int wing) const
 void Commander::think(const std::vector<Pilot>& pilots)
 {
 	advice.clear();
+	if (planner) { planner->plan(*this, pilots); return; }
 	if (threats.empty() || policy == Policy{}) { return; }
 	struct Wing { Vec at; int count = 0; };
 	std::map<int, Wing> wings;
@@ -118,6 +131,15 @@ void Commander::direct(double now, const Vec& home, std::vector<Pilot>& pilots, 
 		if (wish->second.mission == Mission::Intercept && wish->second.group.empty()) { wish = wishes.erase(wish); }
 		else { ++wish; }
 	}
+	if (planner)
+	{
+		for (auto& [wing, wish] : advice)
+		{
+			if (wish.mission != Mission::Intercept) { continue; }
+			std::erase_if(wish.group, [&](int id) { return !flying.count(id); });
+			if (wish.group.empty()) { thought = -100; }
+		}
+	}
 	if (now - thought >= ThinkPeriod)
 	{
 		thought = now;
@@ -135,7 +157,7 @@ void Commander::direct(double now, const Vec& home, std::vector<Pilot>& pilots, 
 		const bool out = wish->second.mission == Mission::Intercept;
 		p.targets = out ? &wish->second.group : &nobody;
 		p.reach = out ? (automatic ? adviceReach : Reach) : 1;
-		p.free = p.free && wish->second.mission != Mission::Return && wish->second.mission != Mission::Strike;
+		p.free = p.free && (out || wish->second.mission == Mission::Escort);
 	}
 }
 

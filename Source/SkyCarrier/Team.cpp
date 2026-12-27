@@ -36,6 +36,7 @@ void Net::run(const float* x, Pass& pass) const
 void Team::direct(double now, const Vec& home, const std::vector<Pilot>& pilots, const std::vector<Contact>& contacts, std::map<int, Order>& orders, std::mt19937& random)
 {
 	if (!net) { return; }
+	if (link.enabled) { link.broadcast(pilots, orders); }
 	std::map<int, const Contact*> known;
 	std::map<int, const Pilot*> flying;
 	for (const Contact& c : contacts) { known[c.id] = &c; }
@@ -70,14 +71,22 @@ void Team::direct(double now, const Vec& home, const std::vector<Pilot>& pilots,
 		Order& order = orders[p.id];
 		const bool fighting = order.role == Role::Engage || order.role == Role::Bracket || order.role == Role::Cover || order.role == Role::Defend || order.role == Role::Spread;
 		const auto told = known.find(order.target);
-		if (!p.free || p.health <= 1 || !fighting || told == known.end() || length(told->second->at - p.at) > Range)
+		const bool joining = p.joining && order.role == Role::Form && link.enabled && net->out > Moves;
+		if (!p.free || p.health <= 1 || (!joining && (!fighting || told == known.end() || length(told->second->at - p.at) > Range)))
 		{
 			memory.erase(p.id);
 			continue;
 		}
 		Memory& m = memory[p.id];
+		if (joining != m.joining) { m = {}; m.joining = joining; }
+		if (link.enabled && net->out > Moves && p.targets && !p.targets->empty() && !p.targets->count(m.target) &&
+			m.move != Move::Evade && m.move != Move::Support && p.targets->count(order.target))
+		{
+			m.until = now;
+		}
 		const auto allowed = [&](const Contact& c) { return !p.targets || p.targets->count(c.id); }; // the commander's choice stands
-		const Contact* main = told->second;
+		const Contact station{-1, p.station, {}};
+		const Contact* main = joining ? &station : told->second;
 		const Contact* free = nullptr;
 		for (const Contact& c : contacts)
 		{
@@ -137,9 +146,23 @@ void Team::direct(double now, const Vec& home, const std::vector<Pilot>& pilots,
 
 			s.allowed = 1 << int(Move::Rules) | 1 << int(Move::Press) | 1 << int(Move::Flank) | (free ? 1 << int(Move::Free) : 0) | (needy ? 1 << int(Move::Support) : 0) | (threat != chased.end() ? 1 << int(Move::Evade) : 0);
 			s.view[Seen] = float(p.fuel);
-			s.allowed |= ((1 << Paces) - 1) << Moves;
+			s.flightState = p.flightState;
+			if (joining)
+			{
+				// Stay on the normal approach, close up or rejoin from the side.
+				s.allowed = 1 | (length(main->at-p.at) > 80 ? (1 << int(Move::Press)) | (1 << int(Move::Flank)) : 0);
+			}
+			const int paceMask = p.joining && p.fuel < .2 ? 7 : (1 << Paces) - 1;
+			s.allowed |= paceMask << Moves;
 			Net::Pass pass;
-			net->run(s.view.data(), pass);
+			const auto input = s.inputs();
+			net->run(input.data(), pass);
+			if (link.enabled)
+			{
+				static_assert(Friends == std::tuple_size_v<decltype(FleetPolicy::Exchange::peers)>);
+				link.condition(p, friends, maskFriends ? 0 : Friends, s.allowed, pass.y.data(),
+					explore ? &exchanges.emplace_back() : nullptr);
+			}
 			// The likeliest of the outputs `from` to `to`, or while exploring any, as likely as the network makes it.
 			const auto choose = [&](int from, int to)
 			{
@@ -180,6 +203,17 @@ void Team::direct(double now, const Vec& home, const std::vector<Pilot>& pilots,
 			}
 		}
 
+		if (joining)
+		{
+			const Vec gap = p.station - p.at;
+			order.joinGain = m.move == Move::Press ? 1.25 : m.move == Move::Flank ? .85 : 1.;
+			if (m.move == Move::Flank && length(gap) > 80)
+			{
+				order.stationOffset = unit(cross({0,0,1},gap)) * std::min(65.,length(gap)*.18) * (p.id%2 ? 1. : -1.);
+			}
+			order.speed = PaceSpeed[m.pace];
+			continue;
+		}
 		const auto target = known.find(m.target);
 		if (target == known.end())
 		{

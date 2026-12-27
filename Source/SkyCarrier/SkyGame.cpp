@@ -60,7 +60,15 @@ void ASkyGameMode::StartPlay()
 			Tiles->SetTilesetSource(ETilesetSource::FromCesiumIon);
 			Tiles->SetIonAssetID(Asset);
 			Tiles->SetIonAccessToken(Token);
-			Tiles->SetCreatePhysicsMeshes(false);
+			FString FleetPath;
+			const bool bTerrain = Asset == 1 &&
+				(FParse::Param(FCommandLine::Get(), TEXT("Duel")) || FParse::Param(FCommandLine::Get(), TEXT("Hierarchy"))) &&
+				FParse::Param(FCommandLine::Get(), TEXT("JointStack")) &&
+				!FParse::Param(FCommandLine::Get(), TEXT("NoTerrainSafety")) &&
+				(FParse::Param(FCommandLine::Get(), TEXT("Hierarchy")) ||
+				 FParse::Value(FCommandLine::Get(), TEXT("FleetModel="), FleetPath) ||
+				 FPaths::FileExists(FPaths::ProjectSavedDir() / TEXT("Hierarchy/fleet.txt")));
+			Tiles->SetCreatePhysicsMeshes(bTerrain);
 			if (Material) { Tiles->SetMaterial(Material); }
 			if (Photos)
 			{
@@ -341,17 +349,54 @@ void ASkyHUD::Mind(const ACarrier* Ship, int32 Friends, int32 Foes)
 	{
 		const auto Flag = [](const TCHAR* Name) { return FParse::Param(FCommandLine::Get(), Name); };
 		const TCHAR* Stack = Flag(TEXT("RobustStack")) ? TEXT("RobustStack") : Flag(TEXT("ScratchStack")) ? TEXT("ScratchStack") : Flag(TEXT("PaceStack")) ? TEXT("PaceStack") : Flag(TEXT("JointStack")) ? TEXT("JointStack") : TEXT("LearnedStack");
+		if (Battle.hierarchy) { Stack = Battle.hierarchy->model.rounds ? TEXT("HMARL") : TEXT("HMARL 초기 정책"); }
 		Label(FString::Printf(TEXT("전술 신경망   %s"), Stack), Left, Y, 18, Bright);
 		Label(Opinions.Num() ? FString::Printf(TEXT("드론 %d대가 0.6초마다 판단 중"), Opinions.Num()) : TEXT("교전 대기"), Left, Y + 28 * Scale, 14, Dim);
 		Y += 66 * Scale;
+		if (Team.link.enabled)
+		{
+			const auto& Link = Team.link;
+			const TCHAR* Status = !Ship->bAutoLaunch ? TEXT("수동") : Ship->bRecall ? TEXT("귀환") :
+				Ship->Outcome || Ship->Defense.Hull <= 0 ? TEXT("종료") : TEXT("학습 정책");
+			const FString Dispatch = Battle.hierarchy
+				? FString::Printf(TEXT("조종 %s (H)   %s   출격 %d회   최근 %d대   대기 %d회"),
+					Ship->bAutoHelm ? TEXT("자동") : TEXT("수동"), Ship->bRecall ? TEXT("귀환") : Ship->bAutoLaunch ? TEXT("자동 발진") : TEXT("수동 발진"),
+					Link.sorties, Battle.hierarchy->lastCount, Link.holds)
+				: FString::Printf(TEXT("모함 %s   출격 결정 %d회   대기 %d회"), Status, Link.sorties, Link.holds);
+			Label(Dispatch, Left, Y, 14, Bright);
+			Y += 23 * Scale;
+			Label(FString::Printf(TEXT("교신 %s   수신 %d   손실 %d   선택 변화 %d/%d"), Link.silent ? TEXT("차단") : TEXT("연결"),
+				Link.deliveries, Link.dropped, Link.changed, Link.decisions), Left, Y, 14, Dim);
+			Y += 27 * Scale;
+			if (Battle.hierarchy)
+			{
+				const auto& Costs = Battle.safety.costs;
+				const auto Rates = Costs.rates({});
+				Label(FString::Printf(TEXT("%s   근접 %.1f%%   불안정 %.1f%%   개입량 %.1f%%"),
+					Battle.safety.rigid ? TEXT("6DOF") : TEXT("기본"), 100.*Rates[0],100.*Rates[1],100.*Rates[2]),
+					Left,Y,14,Dim);
+				Y += 24 * Scale;
+				Label(FString::Printf(TEXT("경로 보정 %d   안전 경로 없음 %d   예측 오류 %d"),
+					Costs.corrections, Costs.infeasible, Costs.invalidPath), Left,Y,14,Dim);
+				Y += 22 * Scale;
+				Label(FString::Printf(TEXT("예측 위험   기체 간격 %d   최저 고도 %d   모함 %d"),
+					Costs.peerRisk, Costs.floorRisk, Costs.shipRisk), Left,Y,14,Dim);
+				Y += 22 * Scale;
+				Label(FString::Printf(TEXT("사격 보류   기체 상태 %d   아군 %d   모함 %d"),
+					Costs.heldState, Costs.heldPeer, Costs.heldShip), Left,Y,14,Dim);
+				Y += 24 * Scale;
+			}
+		}
 		const int32 Top = int32(std::max_element(std::begin(Mean), std::end(Mean)) - std::begin(Mean));
+		// Leave the event history above the radar when the fleet counters are visible.
+		const float GraphHeight = (Battle.hierarchy ? 25.f : Team.link.enabled ? 38.f : 44.f) * Scale;
 		for (int32 I = 0; I < flight::Moves; ++I)
 		{
 			const FLinearColor Color = I == Top && Opinions.Num() ? Bright : Dim;
-			Trace(Odds[I], Plot, Y, Width, 44 * Scale, 0, 0.8f, Color);
-			Label(MoveNames[I], Left, Y + 22 * Scale, 14, Color);
-			Label(Opinions.Num() ? FString::Printf(TEXT("%.0f%%"), Mean[I] * 100) : TEXT("-"), Value, Y + 22 * Scale, 14, Color);
-			Y += 54 * Scale;
+			Trace(Odds[I], Plot, Y, Width, GraphHeight, 0, 0.8f, Color);
+			Label(MoveNames[I], Left, Y + GraphHeight * .5f, 14, Color);
+			Label(Opinions.Num() ? FString::Printf(TEXT("%.0f%%"), Mean[I] * 100) : TEXT("-"), Value, Y + GraphHeight * .5f, 14, Color);
+			Y += GraphHeight + 10 * Scale;
 		}
 		Y += 18 * Scale;
 	}
@@ -777,8 +822,9 @@ void ASkyHUD::DrawHUD()
 	for (int32 I = 0, Row = 0; I < ACarrier::Wings; ++I)
 	{
 		if (!Strength[I]) { continue; }
-		const flight::Mission Mission = Ship->Battle->commander.mission(I);
+		const flight::Mission Mission = Ship->Battle->commander.assigned(I);
 		const TCHAR* Doing = Mission == flight::Mission::Return ? TEXT("귀환") : Mission == flight::Mission::Escort ? TEXT("호위")
+			: Mission == flight::Mission::Defense ? TEXT("미사일 방어") : Mission == flight::Mission::Reserve ? TEXT("예비")
 			: Mission == flight::Mission::Intercept ? TEXT("요격") : Mission == flight::Mission::Strike ? TEXT("항모 공격") : Fighting[I] ? TEXT("교전") : TEXT("대기");
 		const float At = (43 + 27 * Row++) * Scale;
 		const bool bPicked = Ship->Selected == I;
@@ -797,7 +843,8 @@ void ASkyHUD::DrawHUD()
 	{
 		DrawRect(Plate, Middle - 440 * Scale, Bottom - 100 * Scale, 880 * Scale, 100 * Scale);
 		Label(TEXT("W/S 출력    A/D 선회    Q/E 하강·상승    마우스 시점    휠 거리"), Middle, Bottom - 92 * Scale, 14, Bright, true);
-		Label(FString::Printf(TEXT("Space 드론 출격    R 귀환    %s    F1 닫기"), Ship->Rival ? TEXT("F 적 항모 공격") : Ship->bInterceptLab ? TEXT("T 미사일 12발    B 방어 방식") : TEXT("T 적 웨이브")), Middle, Bottom - 63 * Scale, 14, Bright, true);
+		const TCHAR* LaunchHint = Ship->bAutoLaunch ? (Ship->bRecall ? TEXT("자동 출격 중지   R 재개") : TEXT("자동 출격   Space 추가 출격   R 귀환")) : TEXT("Space 드론 출격    R 귀환");
+		Label(FString::Printf(TEXT("%s    %s    F1 닫기"), LaunchHint, Ship->Rival ? TEXT("F 적 항모 공격") : Ship->bInterceptLab ? TEXT("T 미사일 12발    B 방어 방식") : TEXT("T 적 웨이브")), Middle, Bottom - 63 * Scale, 14, Bright, true);
 		Label(TEXT("1~0 편대 선택    Z 화면 가운데 적 요격    X 호위    C 귀환    V 자동"), Middle, Bottom - 34 * Scale, 14, Bright, true);
 	}
 	else

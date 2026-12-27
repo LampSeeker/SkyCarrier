@@ -11,7 +11,7 @@
  */
 namespace flight
 {
-enum class Mission { Auto, Intercept, Escort, Return, Strike }; // Strike goes for the enemy ship
+enum class Mission { Auto, Intercept, Escort, Return, Strike, Defense, Reserve };
 
 /** Enemies that fly together. */
 struct Threat
@@ -34,7 +34,29 @@ public:
 
 	/** `focus` is any member of the group meant, or -1 for the most urgent one. */
 	void order(int wing, Mission mission, int focus = -1);
+	struct Planner
+	{
+		virtual void plan(Commander& commander, const std::vector<Pilot>& pilots) = 0;
+	protected:
+		~Planner() = default;
+	};
+	Planner* planner = nullptr;
+	void recommend(int wing, Mission task, int group = -1)
+	{
+		if (wishes.count(wing) || task == Mission::Auto) { return; }
+		if (task == Mission::Intercept && (group < 0 || group >= int(threats.size()))) { return; }
+		advice[wing] = { task, task == Mission::Intercept ? threats[group].contacts : std::set<int>{} };
+	}
+	void clearAdvice(int wing) { advice.erase(wing); }
+	void detachPlanner() { planner = nullptr; advice.clear(); thought = -100; }
 	Mission mission(int wing) const;
+	// Effective objective, preserving the distinction between player and automatic orders.
+	Mission assigned(int wing) const
+	{
+		const auto active = mission(wing);
+		const auto it = advice.find(wing);
+		return active == Mission::Auto && it != advice.end() ? it->second.mission : active;
+	}
 
 	/** Fills in what the pilots may attack. An interception ends when its group is gone. */
 	void direct(double now, const Vec& home, std::vector<Pilot>& pilots, const std::vector<Contact>& contacts);
@@ -80,6 +102,9 @@ struct Raider
 };
 
 std::vector<Raider> raid(Plan plan, int count, std::mt19937& random);
+
+// Game and standalone training use the same wave in ship-relative metres.
+std::vector<Raider> carrierWave(int wave, std::mt19937& random);
 
 /** Where the missiles of one salvo start, from the ship: three groups 120 degrees apart, `range` metres out. */
 std::vector<Vec> salvo(int count, double range, std::mt19937& random);

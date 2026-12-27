@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <thread>
 
 namespace scratch
@@ -11,16 +12,37 @@ namespace scratch
 using Vector = std::vector<float>;
 
 template<class Work>
-void parallel(int count, Work work)
+void parallel(int count, Work work, int workerLimit = std::max(1, int(std::thread::hardware_concurrency()) - 2))
 {
-	std::atomic<int> next{0};
-	std::vector<std::thread> threads;
-	const int workers = std::clamp(int(std::thread::hardware_concurrency()) - 2, 1, count);
-	for (int w = 0; w < workers; ++w)
+	if (count <= 0) { return; }
+	const int workers = std::clamp(workerLimit, 1, count);
+	if (workers == 1)
 	{
-		threads.emplace_back([&] { for (int i; (i = next++) < count;) { work(i); } });
+		for (int i = 0; i < count; ++i) { work(i); }
+		return;
 	}
-	for (auto& thread : threads) { thread.join(); }
+
+	std::atomic<int> next{0};
+	std::vector<std::exception_ptr> failures(workers);
+	const auto run = [&](int worker)
+	{
+		try
+		{
+			for (int i; (i = next++) < count;) { work(i); }
+		}
+		catch (...)
+		{
+			failures[worker] = std::current_exception();
+			next.store(count);
+		}
+	};
+	{
+		std::vector<std::jthread> threads;
+		threads.reserve(workers - 1);
+		for (int w = 1; w < workers; ++w) { threads.emplace_back(run, w); }
+		run(0);
+	}
+	for (const auto& failure : failures) { if (failure) { std::rethrow_exception(failure); } }
 }
 
 // One antithetic evolution-strategy gradient for a single scalar objective.

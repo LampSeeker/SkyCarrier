@@ -1,4 +1,5 @@
 #include "Carrier.h"
+#include "BayLayout.h"
 
 #include "Camera/CameraComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -6,6 +7,7 @@
 #include "Effects.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "CollisionQueryParams.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -13,6 +15,10 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include <sstream>
 #include "Missile.h"
 #include "Wreck.h"
 #include "UObject/ConstructorHelpers.h"
@@ -32,11 +38,6 @@ namespace
 	constexpr double Cuts[] = { 11500, 25800, 40500 }; // where the wing breaks, as in Art/build_wreck.py
 	/** The middle of the wing's chord, cm. */
 	FVector OnWing(double Y) { return FVector(1300 - FMath::Abs(Y) * 0.13, Y, Y * Y * 2.5e-6); }
-	// Corners of the two bays on one wing, printed by the same script.
-	const FVector Bays[2][4] = {
-		{ FVector(1350, 7625, -839), FVector(350, 15225, -186), FVector(-2000, 15675, 102), FVector(-950, 7925, -546) },
-		{ FVector(50, 20525, 415), FVector(-950, 28275, 1503), FVector(-3300, 28625, 1717), FVector(-2250, 20825, 633) },
-	};
 }
 
 void FCarrierDefense::ToggleShield()
@@ -180,6 +181,7 @@ void ACarrier::BeginPlay()
 	GunBeam->CreateDynamicMaterialInstance(0)->SetVectorParameterValue("Color", FLinearColor(30, 20, 9));
 	if (Foe)
 	{
+		Flight->wind = Foe->Flight->wind;
 		// The same ship in the enemy's livery: charcoal, with the wing edges and markings in red.
 		const TPair<const TCHAR*, FLinearColor> Livery[] = { { TEXT("Hull"), FLinearColor(0.05f, 0.052f, 0.058f) }, { TEXT("Beige"), FLinearColor(0.028f, 0.029f, 0.033f) },
 			{ TEXT("Edge"), FLinearColor(0.32f, 0.012f, 0.008f) }, { TEXT("Yellow"), FLinearColor(0.45f, 0.015f, 0.01f) }, { TEXT("Light"), FLinearColor(1, 0.05f, 0.02f) } };
@@ -201,7 +203,68 @@ void ACarrier::BeginPlay()
 	if (FParse::Param(FCommandLine::Get(), TEXT("RobustStack"))) { Battle->useRobustStack(); }
 	else if (FParse::Param(FCommandLine::Get(), TEXT("ScratchStack"))) { Battle->useScratchStack(); }
 	else if (FParse::Param(FCommandLine::Get(), TEXT("PaceStack"))) { Battle->usePaceStack(); }
-	else if (FParse::Param(FCommandLine::Get(), TEXT("JointStack"))) { Battle->useJointStack(); }
+	else if (FParse::Param(FCommandLine::Get(), TEXT("JointStack")))
+	{
+		const bool bDuel = FParse::Param(FCommandLine::Get(), TEXT("Duel"));
+		const bool bPreview = FParse::Param(FCommandLine::Get(), TEXT("Hierarchy"));
+		if ((bDuel || bPreview) &&
+			!FParse::Param(FCommandLine::Get(), TEXT("InterceptLab")) &&
+			!FParse::Param(FCommandLine::Get(), TEXT("LegacyJoint")))
+		{
+			const bool bSilent = FParse::Param(FCommandLine::Get(), TEXT("NoPeerMessages"));
+			FString File;
+			const bool bExplicit = FParse::Value(FCommandLine::Get(), TEXT("FleetModel="), File);
+			if (!bExplicit) { File = FPaths::ProjectSavedDir() / (bDuel ? TEXT("Hierarchy/fleet.txt") : TEXT("Hierarchy/defense/fleet.txt")); }
+			if (!bExplicit && bPreview && !FPaths::FileExists(File))
+			{
+				File = FPaths::ProjectIntermediateDir() / (bDuel ? TEXT("TrainingHierarchy/run/fleet.txt") : TEXT("TrainingHierarchy/defense/fleet.txt"));
+			}
+			if (bExplicit || FPaths::FileExists(File))
+			{
+				FString Contents;
+				flight::FleetModel Model;
+				const bool bLoaded = FFileHelper::LoadFileToString(Contents, *File);
+				std::istringstream Input{TCHAR_TO_UTF8(*Contents)};
+				if (bLoaded && Model.read(Input)) { Battle->useHierarchy(&Model, bSilent); }
+				else
+				{
+					UE_LOG(LogTemp, Warning, TEXT("Invalid hierarchy checkpoint %s. Using built-in hierarchy initialization."), *File);
+					Battle->useHierarchy(nullptr, bSilent);
+				}
+			}
+			else if (bPreview) { Battle->useHierarchy(nullptr, bSilent); }
+			else { Battle->useFleet(bSilent); }
+			bAutoHelm = Battle->hierarchy && !FParse::Param(FCommandLine::Get(), TEXT("ManualHelm"));
+			if (Battle->hierarchy)
+			{
+				Battle->safety.rigid = !FParse::Param(FCommandLine::Get(), TEXT("LegacyFlight"));
+				int32 Scenario = 41, Delay = 0;
+				float Loss = 0.f;
+				if (FParse::Value(FCommandLine::Get(), TEXT("FlightSeed="), Scenario))
+				{
+					Battle->safety.weather(static_cast<unsigned>(Scenario), 1.);
+					Flight->wind = Battle->safety.wind;
+				}
+				FParse::Value(FCommandLine::Get(), TEXT("PeerDelay="), Delay);
+				FParse::Value(FCommandLine::Get(), TEXT("PeerLoss="), Loss);
+				auto& Link = Battle->team.link;
+				Link.channel.seed(static_cast<unsigned>(Scenario) ^ 0xb33fu);
+				Link.delayTicks = FMath::Clamp(Delay, 0, 12);
+				Link.loss = FMath::IsFinite(Loss) ? FMath::Clamp(Loss, 0.f, 1.f) : 0.f;
+				if (!FParse::Param(FCommandLine::Get(), TEXT("NoEarth")) &&
+					!FParse::Param(FCommandLine::Get(), TEXT("NoTerrainSafety")))
+				{
+					Battle->safety.ground = [this](flight::Vec At)
+					{
+						const FIntPoint Cell(FMath::RoundToInt(At.x / 160.), FMath::RoundToInt(At.y / 160.));
+						const FVector2D* Data = TerrainCells.Find(Cell);
+						return Data ? Data->X : 0.;
+					};
+				}
+			}
+		}
+		else { Battle->useJointStack(); }
+	}
 	else if (FParse::Param(FCommandLine::Get(), TEXT("LearnedStack"))) { Battle->useLearnedStack(); }
 	if (FParse::Param(FCommandLine::Get(), TEXT("RulePilot"))) { Battle->pilot = {}; } // the stack's tactics without its motor network
 	bInterceptLab = FParse::Param(FCommandLine::Get(), TEXT("InterceptLab"));
@@ -216,10 +279,16 @@ void ACarrier::BeginPlay()
 	int32 First = 1;
 	FParse::Value(FCommandLine::Get(), TEXT("Wave="), First); // -Wave=12 starts at the twelfth
 	Wave = FMath::Clamp(First, 1, 1000) - 1;
+	if (Battle->hierarchy && !Rival)
+	{
+		bAutoLaunch = !FParse::Param(FCommandLine::Get(), TEXT("ManualLaunch"));
+		StartWave();
+	}
 }
 
 void ACarrier::MeetRival()
 {
+	bAutoLaunch = !FParse::Param(FCommandLine::Get(), TEXT("ManualLaunch"));
 	const FRotator Heading(0, GetActorRotation().Yaw, 0);
 	const FTransform Where(Heading + FRotator(0, 90, 0), GetActorLocation() + Heading.RotateVector(FVector(flight::Captain::Start * 100, 0, 20000)));
 	Rival = GetWorld()->SpawnActorDeferred<ACarrier>(GetClass(), Where);
@@ -232,7 +301,8 @@ void ACarrier::MeetRival()
 flight::Ship ACarrier::AsShip() const
 {
 	const FQuat Q = GetActorQuat();
-	return { Metres(GetActorLocation()), Metres(Velocity), { Q.X, Q.Y, Q.Z, Q.W }, Defense.bShield, Defense.Hull > 0 };
+	return { Metres(GetActorLocation()), Metres(Velocity), { Q.X, Q.Y, Q.Z, Q.W }, Defense.bShield, Defense.Hull > 0,
+		Flight ? Flight->rates : flight::Vec{} };
 }
 
 void ACarrier::Sail(float DeltaSeconds)
@@ -249,6 +319,33 @@ void ACarrier::Tick(float DeltaSeconds)
 	Steer = FVector2D::ZeroVector;
 	ReadInput(DeltaSeconds);
 	if (Foe) { Sail(DeltaSeconds); }
+	else if (Rival || Battle->hierarchy)
+	{
+		const bool bActive = !Outcome && Defense.Hull > 0 && (!Rival || Rival->Defense.Hull > 0);
+		if (Battle->hierarchy && bActive)
+		{
+			Battle->ship = AsShip();
+			if (Rival) { Battle->rival = Rival->AsShip(); }
+			const double Helm = Rival ? flight::Captain::steer(Battle->ship, Battle->rival) : 0.;
+			Battle->navigate(DeltaSeconds, Stock, Pending, Defense.Hull, Helm);
+			if (bAutoHelm)
+			{
+				const auto& Policy = *Battle->hierarchy;
+				Steer = FVector2D(Policy.bank, Policy.climb);
+				Throttle = float(Policy.power);
+			}
+		}
+		if (!bActive || bRecall)
+		{
+			Pending = 0;
+		}
+		else if (bAutoLaunch)
+		{
+			Pending += Battle->team.link.enabled
+				? Battle->dispatch(DeltaSeconds, Stock, Pending, Defense.Hull)
+				: Captain.launch(DeltaSeconds, Battle->count(false) + Pending, Stock - Pending);
+		}
+	}
 	Fly(DeltaSeconds);
 	Defense.Tick(DeltaSeconds);
 	if (Sea)
@@ -288,10 +385,50 @@ void ACarrier::Tick(float DeltaSeconds)
 	if (!Foe) { Fight(DeltaSeconds); }
 }
 
+void ACarrier::UpdateTerrain()
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(SkyCarrier_Terrain);
+	// Bound game-thread work. MPC reads this snapshot and never performs a trace.
+	if (!Battle->safety.ground || Drones.IsEmpty()) { return; }
+	const double Time = GetWorld()->GetTimeSeconds();
+	if (TerrainCells.Num() > 8192)
+	{
+		for (auto It = TerrainCells.CreateIterator(); It; ++It) { if (It.Value().Y < Time) { It.RemoveCurrent(); } }
+	}
+	TArray<int32, TInlineAllocator<96>> Keys;
+	for (const auto& Pair : Drones) { Keys.Add(Pair.Key); }
+	int32 Budget = 10;
+	FCollisionQueryParams Params;
+	Params.bTraceComplex = true;
+	Params.AddIgnoredActor(this);
+	if (Rival) { Params.AddIgnoredActor(Rival.Get()); }
+	for (int32 I = 0; I < Keys.Num() && Budget > 0; ++I)
+	{
+		TerrainCursor %= Keys.Num();
+		const flight::Body* Air = Battle->body(Keys[TerrainCursor++]);
+		if (!Air) { continue; }
+		for (int32 K = 0; K <= 4 && Budget > 0; ++K)
+		{
+			const auto Probe = Air->at + Air->velocity * (.5 * K);
+			const FIntPoint Cell(FMath::RoundToInt(Probe.x / 160.), FMath::RoundToInt(Probe.y / 160.));
+			const FVector2D* Old = TerrainCells.Find(Cell);
+			if (Old && Old->Y > Time) { continue; }
+			--Budget;
+			FHitResult Hit;
+			const FVector Top(Cell.X * 16000., Cell.Y * 16000., 1400000.);
+			const bool bHit = GetWorld()->LineTraceSingleByObjectType(Hit, Top, FVector(Top.X,Top.Y,-100000.),
+				FCollisionObjectQueryParams(ECC_WorldStatic), Params);
+			const double Height = bHit ? Hit.ImpactPoint.Z / 100. : Old ? Old->X : 0.;
+			TerrainCells.Add(Cell, FVector2D(Height, Time + (bHit ? 12. : 1.)));
+		}
+	}
+}
+
 void ACarrier::Fight(float DeltaSeconds)
 {
 	Battle->ship = AsShip();
 	if (Rival) { Battle->rival = Rival->AsShip(); }
+	if (Battle->hierarchy) { UpdateTerrain(); }
 	Battle->advance(DeltaSeconds);
 
 	for (const flight::Event& Event : Battle->events)
@@ -537,6 +674,11 @@ void ACarrier::ReadInput(float DeltaSeconds)
 	if (Defense.Hull <= 0) { return; }
 	const auto Axis = [PC](const FKey& Plus, const FKey& Minus) { return float(PC->IsInputKeyDown(Plus)) - float(PC->IsInputKeyDown(Minus)); };
 	Steer = FVector2D(Axis(EKeys::D, EKeys::A), Axis(EKeys::E, EKeys::Q));
+	if (Battle && Battle->hierarchy)
+	{
+		if (PC->WasInputKeyJustPressed(EKeys::H)) { bAutoHelm = !bAutoHelm; }
+		if (!Steer.IsNearlyZero() || PC->IsInputKeyDown(EKeys::W) || PC->IsInputKeyDown(EKeys::S)) { bAutoHelm = false; }
+	}
 	Throttle = FMath::Clamp(Throttle + Axis(EKeys::W, EKeys::S) * DeltaSeconds * 0.35f, 0.f, 1.f);
 
 	if (PC->WasInputKeyJustPressed(EKeys::SpaceBar)) { LaunchDrones(); }
@@ -650,11 +792,10 @@ void ACarrier::StartWave()
 	// Far enough to be detected, launch and form up before the pairs go out, which is Tactics::Forward further than the plans were drawn for.
 	const FRotator Heading(0, GetActorRotation().Yaw, 0);
 	std::mt19937 Random(FMath::Rand());
-	const flight::Plan Plan = Wave < 3 ? flight::Plan::Mass : flight::Plan(Random() % flight::Plans); // the first two keep it simple
 	int32 Slot = 0;
-	for (const flight::Raider& Raider : flight::raid(Plan, FMath::Min(6 + Wave * 2, 30), Random))
+	for (const flight::Raider& Raider : flight::carrierWave(Wave, Random))
 	{
-		const FVector Drawn = Heading.RotateVector(Centimetres(Raider.at)), Offset = Drawn + Drawn.GetSafeNormal2D() * (flight::Tactics::Forward * 100);
+		const FVector Offset = Heading.RotateVector(Centimetres(Raider.at));
 		const FVector From = GetActorLocation() + Offset;
 		if (ADrone* Drone = GetWorld()->SpawnActor<ADrone>(From, (-Offset).Rotation()))
 		{
@@ -686,14 +827,7 @@ void ACarrier::TakeHit(float Damage)
 
 FTransform ACarrier::BaySlot(int32 Slot)
 {
-	// Fill the four bays evenly so launches stay symmetric.
-	const FVector (&C)[4] = Bays[Slot / 2 % 2];
-	const int32 Cell = Slot / 4 % 20;
-	const double S = (Cell % 10 + 0.5) / 10, T = (Cell / 10 + 0.5) / 2;
-	const FVector Along = C[1] - C[0], Aft = C[3] - C[0];
-	FVector Location = FMath::Lerp(FMath::Lerp(C[0], C[1], S), FMath::Lerp(C[3], C[2], S), T) - FVector(0, 0, 110);
-	FVector Up = (Aft ^ Along).GetSafeNormal();
-	Up *= FMath::Sign(Up.Z);
-	const FVector Side(1, Slot % 2 ? 1 : -1, 1);
-	return FTransform(FRotationMatrix::MakeFromZX(Up * Side, FVector::ForwardVector).ToQuat(), Location * Side);
+	const auto Bay = flight::baySlot(Slot);
+	const FVector Up(Bay.up.x,Bay.up.y,Bay.up.z);
+	return FTransform(FRotationMatrix::MakeFromZX(Up,FVector::ForwardVector).ToQuat(),Centimetres(Bay.position));
 }

@@ -56,6 +56,9 @@ Station sample(double y)
 	return { y, a.lead + (b.lead - a.lead) * t, a.trail + (b.trail - a.trail) * t, a.z + (b.z - a.z) * t };
 }
 
+double towards(double from, double to, double step) { return from + limit(to - from, step); }
+}
+
 // Attitude after turning at the given body rates.
 Quat turned(const Quat& q, const Vec& rates, double seconds)
 {
@@ -64,9 +67,6 @@ Quat turned(const Quat& q, const Vec& rates, double seconds)
 		q.z + q.w * h.z + q.x * h.y - q.y * h.x, q.w - q.x * h.x - q.y * h.y - q.z * h.z };
 	const double norm = 1 / std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w);
 	return { r.x * norm, r.y * norm, r.z * norm, r.w * norm };
-}
-
-double towards(double from, double to, double step) { return from + limit(to - from, step); }
 }
 
 Vec Quat::rotate(const Vec& v) const
