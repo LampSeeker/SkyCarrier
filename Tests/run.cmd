@@ -8,7 +8,7 @@ set "OUT=%~dp0..\Intermediate\FlightModelTest"
 if not exist "%OUT%" mkdir "%OUT%"
 if not defined UE_ROOT set "UE_ROOT=C:\Program Files\Epic Games\UE_5.8"
 set "SRC=%~dp0..\Source\SkyCarrier"
-set "CL=/nologo /MP /external:I"%~dp0..\Source\ThirdParty\entt" /std:c++20 /O2 /EHsc /W4 /utf-8 /external:W0 /external:I"%UE_ROOT%\Engine\Source\ThirdParty\Eigen" /I"%~dp0..\..\..\src\cpp""
+set "CL=/nologo /MP /external:I"%~dp0..\Source\ThirdParty\entt" /std:c++20 /O2 /EHsc /W4 /utf-8 /external:W0 /external:I"%UE_ROOT%\Engine\Source\ThirdParty\Eigen" /I"%~dp0..\Source\ThirdParty\guidance""
 cl "%~dp0FlightModelTest.cpp" "%SRC%\FlightModel.cpp" /Fo"%OUT%\\" /Fe"%OUT%\test.exe" || exit /b 1
 cl "%~dp0TrackerTest.cpp" "%SRC%\TargetTracker.cpp" /Fo"%OUT%\\" /Fe"%OUT%\tracker.exe" || exit /b 1
 cl "%~dp0TacticsTest.cpp" "%SRC%\Tactics.cpp" /Fo"%OUT%\\" /Fe"%OUT%\tactics.exe" || exit /b 1
