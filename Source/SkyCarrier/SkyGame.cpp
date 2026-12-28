@@ -329,8 +329,10 @@ void ASkyHUD::Mind(const ACarrier* Ship, int32 Friends, int32 Foes)
 	}
 
 	// No panel: the picture only darkens towards the edge.
+	const float EdgeAlpha = bDebugPanel ? 0.84f : 0.62f;
+	const float MidAlpha = bDebugPanel ? 0.5f : 0.28f;
 	const auto Corner = [&](float X, float Y, float Alpha) { return TTuple<FVector2D, FLinearColor>(FVector2D(X * Scale, Y), FLinearColor(0.002f, 0.004f, 0.008f, Alpha)); };
-	const TTuple<FVector2D, FLinearColor> Corners[] = { Corner(0, 0, 0.84f), Corner(0, Canvas->ClipY, 0.84f), Corner(430, 0, 0.5f), Corner(430, Canvas->ClipY, 0.5f), Corner(800, 0, 0), Corner(800, Canvas->ClipY, 0) };
+	const TTuple<FVector2D, FLinearColor> Corners[] = { Corner(0, 0, EdgeAlpha), Corner(0, Canvas->ClipY, EdgeAlpha), Corner(430, 0, MidAlpha), Corner(430, Canvas->ClipY, MidAlpha), Corner(800, 0, 0), Corner(800, Canvas->ClipY, 0) };
 	TArray<FCanvasUVTri> Shade;
 	for (int32 I = 0; I < 4; ++I)
 	{
@@ -349,11 +351,20 @@ void ASkyHUD::Mind(const ACarrier* Ship, int32 Friends, int32 Foes)
 	{
 		const auto Flag = [](const TCHAR* Name) { return FParse::Param(FCommandLine::Get(), Name); };
 		const TCHAR* Stack = Flag(TEXT("RobustStack")) ? TEXT("RobustStack") : Flag(TEXT("ScratchStack")) ? TEXT("ScratchStack") : Flag(TEXT("PaceStack")) ? TEXT("PaceStack") : Flag(TEXT("JointStack")) ? TEXT("JointStack") : TEXT("LearnedStack");
-		if (Battle.hierarchy) { Stack = Battle.hierarchy->model.rounds ? TEXT("HMARL") : TEXT("HMARL 초기 정책"); }
-		Label(FString::Printf(TEXT("전술 신경망   %s"), Stack), Left, Y, 18, Bright);
-		Label(Opinions.Num() ? FString::Printf(TEXT("드론 %d대가 0.6초마다 판단 중"), Opinions.Num()) : TEXT("교전 대기"), Left, Y + 28 * Scale, 14, Dim);
-		Y += 66 * Scale;
-		if (Team.link.enabled)
+		if (Battle.hierarchy && !bDebugPanel)
+		{
+			Label(TEXT("HMARL 전술 정책 추론"), Left, Y, 18, Bright);
+			Label(Opinions.Num() ? FString::Printf(TEXT("활성 에이전트: %d기 | 추론 주기: 0.6s (1.7Hz)"), Opinions.Num()) : TEXT("교전 대기"), Left, Y + 28 * Scale, 14, Dim);
+			Y += 62 * Scale;
+		}
+		else
+		{
+			if (Battle.hierarchy) { Stack = Battle.hierarchy->model.rounds ? TEXT("HMARL") : TEXT("HMARL 초기 정책"); }
+			Label(FString::Printf(TEXT("전술 신경망   %s"), Stack), Left, Y, 18, Bright);
+			Label(Opinions.Num() ? FString::Printf(TEXT("드론 %d대가 0.6초마다 판단 중"), Opinions.Num()) : TEXT("교전 대기"), Left, Y + 28 * Scale, 14, Dim);
+			Y += 66 * Scale;
+		}
+		if (Team.link.enabled && (bDebugPanel || !Battle.hierarchy))
 		{
 			const auto& Link = Team.link;
 			const TCHAR* Status = !Ship->bAutoLaunch ? TEXT("수동") : Ship->bRecall ? TEXT("귀환") :
@@ -388,17 +399,41 @@ void ASkyHUD::Mind(const ACarrier* Ship, int32 Friends, int32 Foes)
 			}
 		}
 		const int32 Top = int32(std::max_element(std::begin(Mean), std::end(Mean)) - std::begin(Mean));
-		// Leave the event history above the radar when the fleet counters are visible.
-		const float GraphHeight = (Battle.hierarchy ? 25.f : Team.link.enabled ? 38.f : 44.f) * Scale;
-		for (int32 I = 0; I < flight::Moves; ++I)
+		if (Battle.hierarchy && !bDebugPanel)
 		{
-			const FLinearColor Color = I == Top && Opinions.Num() ? Bright : Dim;
-			Trace(Odds[I], Plot, Y, Width, GraphHeight, 0, 0.8f, Color);
-			Label(MoveNames[I], Left, Y + GraphHeight * .5f, 14, Color);
-			Label(Opinions.Num() ? FString::Printf(TEXT("%.0f%%"), Mean[I] * 100) : TEXT("-"), Value, Y + GraphHeight * .5f, 14, Color);
-			Y += GraphHeight + 10 * Scale;
+			// Showcase mode: show only top 3 active policy rows to keep TWS radar clear.
+			int32 Order[flight::Moves];
+			for (int32 I = 0; I < flight::Moves; ++I) { Order[I] = I; }
+			std::sort(std::begin(Order), std::end(Order), [&](int32 A, int32 B) { return Mean[A] > Mean[B]; });
+			const float GraphHeight = 20.f * Scale;
+			int32 Shown = 0;
+			for (int32 K = 0; K < flight::Moves && Shown < 3; ++K)
+			{
+				const int32 I = Order[K];
+				if (Shown > 0 && Mean[I] < 0.005f) { continue; }
+				const FLinearColor Color = I == Top && Opinions.Num() ? Bright : Dim;
+				Trace(Odds[I], Plot, Y, Width, GraphHeight, 0, 0.8f, Color);
+				Label(MoveNames[I], Left, Y + GraphHeight * .5f, 14, Color);
+				Label(Opinions.Num() ? FString::Printf(TEXT("%.0f%%"), Mean[I] * 100) : TEXT("-"), Value, Y + GraphHeight * .5f, 14, Color);
+				Y += GraphHeight + 8 * Scale;
+				++Shown;
+			}
+			Y += 12 * Scale;
 		}
-		Y += 18 * Scale;
+		else
+		{
+			// Leave the event history above the radar when the fleet counters are visible.
+			const float GraphHeight = (Battle.hierarchy ? 25.f : Team.link.enabled ? 38.f : 44.f) * Scale;
+			for (int32 I = 0; I < flight::Moves; ++I)
+			{
+				const FLinearColor Color = I == Top && Opinions.Num() ? Bright : Dim;
+				Trace(Odds[I], Plot, Y, Width, GraphHeight, 0, 0.8f, Color);
+				Label(MoveNames[I], Left, Y + GraphHeight * .5f, 14, Color);
+				Label(Opinions.Num() ? FString::Printf(TEXT("%.0f%%"), Mean[I] * 100) : TEXT("-"), Value, Y + GraphHeight * .5f, 14, Color);
+				Y += GraphHeight + 10 * Scale;
+			}
+			Y += 18 * Scale;
+		}
 	}
 	else
 	{
@@ -419,10 +454,17 @@ void ASkyHUD::Mind(const ACarrier* Ship, int32 Friends, int32 Foes)
 	Y += 34 * Scale;
 	Label(FString::Printf(TEXT("%s격추 %d   손실 %d   적 드론 %d"), Ship->Rival || Ship->bInterceptLab ? TEXT("") : *FString::Printf(TEXT("웨이브 %d   "), Ship->Wave), Battle.kills, Lost, Foes), Left, Y, 14, Dim);
 	Y += 42 * Scale;
-	for (int32 I = 0; I < Changes.Num(); ++I)
+	if (bDebugPanel || !Battle.hierarchy)
 	{
-		Label(Changes[I], Left, Y, 14, FLinearColor(Bright.R, Bright.G, Bright.B, 1 - 0.25f * I));
-		Y += 24 * Scale;
+		for (int32 I = 0; I < Changes.Num(); ++I)
+		{
+			Label(Changes[I], Left, Y, 14, FLinearColor(Bright.R, Bright.G, Bright.B, 1 - 0.25f * I));
+			Y += 24 * Scale;
+		}
+	}
+	else
+	{
+		Label(TEXT("F5 디버그 로그 표시"), Left, Y, 11, FLinearColor(Dim.R, Dim.G, Dim.B, 0.65f));
 	}
 }
 
@@ -663,6 +705,7 @@ void ASkyHUD::DrawHUD()
 	}
 	const float Scale = Canvas->ClipY / 1080, Now = GetWorld()->GetTimeSeconds();
 	if (PlayerOwner->WasInputKeyJustPressed(EKeys::F1)) { HelpUntil = Now < HelpUntil ? Now : Now + 20; }
+	if (PlayerOwner->WasInputKeyJustPressed(EKeys::F5)) { bDebugPanel = !bDebugPanel; }
 	int32 Friends = 0, Foes = 0, Strength[ACarrier::Wings] = {}, Fighting[ACarrier::Wings] = {};
 	const ADrone* Leader[ACarrier::Wings] = {};
 	const FVector Eye = PlayerOwner->PlayerCameraManager->GetCameraLocation();

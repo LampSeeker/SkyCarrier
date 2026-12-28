@@ -60,4 +60,5 @@ private:
 	UPROPERTY() TObjectPtr<UFont> Font;
 	UPROPERTY() TObjectPtr<UFont> Mono;
 	float HelpUntil = 20; // world seconds
+	bool bDebugPanel = false; // F5 toggles full internal debug telemetry
 };

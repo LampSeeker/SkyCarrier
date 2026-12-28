@@ -1,6 +1,7 @@
 #include "Carrier.h"
 #include "BayLayout.h"
 
+#include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Drone.h"
@@ -696,6 +697,53 @@ void ACarrier::ReadInput(float DeltaSeconds)
 	if (PC->WasInputKeyJustPressed(EKeys::T)) { bInterceptLab ? StartSalvo() : StartWave(); }
 	if (bInterceptLab && PC->WasInputKeyJustPressed(EKeys::B)) { Battle->missileDefense = flight::MissileDefense((int32(Battle->missileDefense) + 1) % 3); }
 
+	if (PC->WasInputKeyJustPressed(EKeys::F6) && Battle)
+	{
+		// Cycle to an alive friendly drone closest to an enemy (Ace Combat chase cam).
+		int32 Pick = -1;
+		double BestDist = TNumericLimits<double>::Max();
+		for (const auto& Pair : Drones)
+		{
+			const ADrone* D = Pair.Value;
+			if (!IsValid(D) || D->bHostile || !D->IsAlive()) { continue; }
+			if (ChaseDroneId >= 0 && Pair.Key == ChaseDroneId) { continue; }
+			double Near = 1e12;
+			for (const auto& Other : Drones)
+			{
+				if (IsValid(Other.Value) && Other.Value->bHostile && Other.Value->IsAlive())
+				{
+					Near = FMath::Min(Near, FVector::Dist(D->GetActorLocation(), Other.Value->GetActorLocation()));
+				}
+			}
+			if (Near < BestDist) { BestDist = Near; Pick = Pair.Key; }
+		}
+		if (Pick >= 0)
+		{
+			ChaseDroneId = Pick;
+			if (!IsValid(ChaseCam))
+			{
+				ChaseCam = GetWorld()->SpawnActor<ACameraActor>();
+			}
+			if (IsValid(ChaseCam))
+			{
+				if (const TObjectPtr<ADrone>* Start = Drones.Find(ChaseDroneId); Start && IsValid(Start->Get()))
+				{
+					const FVector P = Start->Get()->GetActorLocation();
+					const FVector F = Start->Get()->GetActorForwardVector().GetSafeNormal();
+					ChaseCam->SetActorLocationAndRotation(P - F * 4200.0 + FVector::UpVector * 950.0, F.Rotation());
+				}
+				ChaseCam->GetCameraComponent()->SetFieldOfView(72.f);
+				PC->SetViewTargetWithBlend(ChaseCam, 0.35f);
+			}
+		}
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::F7))
+	{
+		ChaseDroneId = -1;
+		PC->SetViewTargetWithBlend(this, 0.35f);
+	}
+	UpdateChaseCam(PC, DeltaSeconds);
+
 	if (!bViewSet)
 	{
 		// Possession resets the control rotation, so the opening view is set on the first controlled frame.
@@ -714,6 +762,57 @@ void ACarrier::ReadInput(float DeltaSeconds)
 	PC->SetControlRotation(View);
 	const float Zoom = float(PC->WasInputKeyJustPressed(EKeys::MouseScrollDown)) - float(PC->WasInputKeyJustPressed(EKeys::MouseScrollUp));
 	Boom->TargetArmLength = FMath::Clamp(Boom->TargetArmLength * FMath::Pow(1.15f, Zoom), 20000.f, 250000.f);
+}
+
+void ACarrier::UpdateChaseCam(APlayerController* PC, float DeltaSeconds)
+{
+	if (ChaseDroneId < 0 || !IsValid(ChaseCam)) { return; }
+	const TObjectPtr<ADrone>* Found = Drones.Find(ChaseDroneId);
+	const ADrone* Drone = Found ? Found->Get() : nullptr;
+	if (!IsValid(Drone) || !Drone->IsAlive())
+	{
+		// Auto-switch to the next alive friendly drone when the tracked one is destroyed.
+		ChaseDroneId = -1;
+		for (const auto& Pair : Drones)
+		{
+			if (IsValid(Pair.Value) && !Pair.Value->bHostile && Pair.Value->IsAlive())
+			{
+				ChaseDroneId = Pair.Key;
+				Drone = Pair.Value.Get();
+				break;
+			}
+		}
+		if (!IsValid(Drone))
+		{
+			PC->SetViewTargetWithBlend(this, 0.35f);
+			return;
+		}
+	}
+
+	const FVector Pos = Drone->GetActorLocation();
+	const FVector Fwd = Drone->GetActorForwardVector().GetSafeNormal();
+	const FVector Up = FVector::UpVector;
+	// 18m scaled drone: place camera 42m behind and 9.5m above for Ace Combat framing.
+	const FVector TargetLoc = Pos - Fwd * 4200.0 + Up * 950.0;
+
+	FVector LookAt = Pos + Fwd * 2200.0;
+	double Best = 120000.0; // bias toward enemies within 1.2 km
+	for (const auto& Pair : Drones)
+	{
+		if (IsValid(Pair.Value) && Pair.Value->bHostile && Pair.Value->IsAlive())
+		{
+			const double Dist = FVector::Dist(Pos, Pair.Value->GetActorLocation());
+			if (Dist < Best)
+			{
+				Best = Dist;
+				LookAt = FMath::Lerp(Pos + Fwd * 2000.0, Pair.Value->GetActorLocation(), 0.35);
+			}
+		}
+	}
+	const FRotator TargetRot = (LookAt - TargetLoc).Rotation();
+	const float Blend = 1.f - FMath::Exp(-10.f * DeltaSeconds);
+	ChaseCam->SetActorLocation(FMath::Lerp(ChaseCam->GetActorLocation(), TargetLoc, Blend));
+	ChaseCam->SetActorRotation(FMath::RInterpTo(ChaseCam->GetActorRotation(), TargetRot, DeltaSeconds, 9.f));
 }
 
 void ACarrier::Fly(float DeltaSeconds)

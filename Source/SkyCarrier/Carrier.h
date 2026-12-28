@@ -97,6 +97,7 @@ private:
 	void BreakOff(int32 Section);
 	/** Wrecked engines lose their rotors and burn, then the wing tips go, then a lost ship comes apart. */
 	void ShowDamage(float DeltaSeconds);
+	void UpdateChaseCam(class APlayerController* PC, float DeltaSeconds);
 
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Hull;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UInstancedStaticMeshComponent> Docked;
@@ -129,6 +130,8 @@ private:
 	int32 Released = 0;
 	float ReleaseTimer = 0;
 	UPROPERTY() TMap<int32, TObjectPtr<ADrone>> Drones; // by their number in the battle
+	UPROPERTY() TObjectPtr<class ACameraActor> ChaseCam;
+	int32 ChaseDroneId = -1;
 	float GunTime = 0;
 	float LostTime = 0, NextBlast = 0; // seconds since the ship was lost, until the next explosion on it
 };
