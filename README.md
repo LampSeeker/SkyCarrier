@@ -42,7 +42,7 @@
 - `Robust + rule pilot`: 승률 78%, 패배 15%
 - `JointStack`: 승률 37%, 패배 50%
 
-> 데이터: [holdout-episodes.csv](Tests/policies/formation/holdout-episodes.csv) · [resilient-train.csv](Tests/policies/formation/resilient-train.csv) · [정적 비교 리플레이](Tests/policies/formation/replay.html) · [대형 선택](Tests/FormationChoice.md) · [분산 측량](Tests/SurveyTeam.md)
+> 데이터: [holdout-episodes.csv](Tests/policies/formation/holdout-episodes.csv) · [resilient-train.csv](Tests/policies/formation/resilient-train.csv) · [대형 선택](Tests/FormationChoice.md) · [분산 측량](Tests/SurveyTeam.md)
 
 ---
 

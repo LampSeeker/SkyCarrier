@@ -4,8 +4,6 @@
 
 ## 실행
 
-[비행 재생과 학습 곡선](policies/choice/replay.html)은 내려받은 파일을 브라우저에서 열면 볼 수 있다. 별도 서버는 필요 없다.
-
 저장소 루트의 PowerShell에서 실행한다. [기본 설치 절차](../README.md#처음-실행하기)가 동일하게 적용된다.
 
 ```powershell
